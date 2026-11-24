@@ -15,6 +15,26 @@ export function encodeEvent(event: StreamEvent): string {
   return `${JSON.stringify(event)}\n`;
 }
 
+// 조각 사이가 idleMs를 넘으면 onIdle을 한 번 부르고(보통 응답을 abort한다) 그 뒤
+// 원래 스트림이 던지는 오류를 그대로 흘린다. 첫 조각까지의 시간도 같은 마감으로 본다.
+// 스트리밍은 fetch 타임아웃이 헤더를 받는 순간 풀려서 중간에 멈춘 응답을 끊지 못하므로 이 마감이 필요하다
+export async function* withIdleDeadline(
+  deltas: AsyncIterable<string>,
+  idleMs: number,
+  onIdle: () => void,
+): AsyncIterable<string> {
+  let timer = setTimeout(onIdle, idleMs);
+  try {
+    for await (const delta of deltas) {
+      clearTimeout(timer);
+      yield delta;
+      timer = setTimeout(onIdle, idleMs);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // 조각마다 send로 delta를 보내고, 모두 모은 전체 글을 돌려준다.
 // 화면이 끊겨 send가 던져도 삼키고 끝까지 받는다(코치 답변을 저장하려면 전체 글이 필요하다)
 export async function forwardDeltas(

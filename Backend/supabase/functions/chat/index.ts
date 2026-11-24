@@ -417,62 +417,94 @@ function replyStream(p: {
 }): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   return new ReadableStream({
-    async start(controller) {
+    start(controller) {
       const send = (event: StreamEvent): void => {
         controller.enqueue(encoder.encode(encodeEvent(event)));
       };
       // 요청 시작부터 첫 글자까지 걸린 ms(사용자가 실제로 기다린 시간)
       let firstDelta: number | null = null;
-      let reply: Reply;
-      try {
-        const text = await forwardDeltas(
-          streamReply(p.plan.params),
-          (event) => {
-            // report는 타이머를 바꾸지 않는다. 여기서는 요청 시작부터의 total만 쓴다
-            firstDelta ??= p.timer.report("reply").total;
-            send(event);
-          },
-        );
-        p.timer.mark("reply");
-        reply = p.plan.finish(text.trim());
-      } catch (e) {
-        p.timer.mark("reply");
-        console.error(JSON.stringify({ call: "reply", error: String(e) }));
-        reply = p.plan.fallback();
-      }
-      reply = p.withStudyTimeAsk(reply);
+      const work = (async () => {
+        try {
+          let reply: Reply;
+          try {
+            const text = await forwardDeltas(
+              streamReply(p.plan.params),
+              (event) => {
+                // report는 타이머를 바꾸지 않는다. 여기서는 요청 시작부터의 total만 쓴다
+                firstDelta ??= p.timer.report("reply").total;
+                send(event);
+              },
+            );
+            p.timer.mark("reply");
+            reply = p.plan.finish(text.trim());
+          } catch (e) {
+            p.timer.mark("reply");
+            console.error(JSON.stringify({ call: "reply", error: String(e) }));
+            reply = p.plan.fallback();
+          }
+          reply = p.withStudyTimeAsk(reply);
 
-      let assistant: ChatMessageRow;
-      try {
-        assistant = await insertMessage(
-          p.sb,
-          p.userId,
-          "assistant",
-          reply.text,
-          p.subject,
-          reply.action,
-        );
-      } catch (e) {
-        // 저장하지 못하면 done 없이 오류로 닫는다(화면은 done 없이 끝난 스트림을 실패로 본다)
-        console.error(JSON.stringify({ call: "store", error: String(e) }));
-        p.timer.mark("store");
-        logTiming(p.timer, "failed", firstDelta);
-        controller.error(new Error("store_failed"));
-        return;
-      }
-      p.timer.mark("store");
-      logTiming(p.timer, "reply", firstDelta);
-      try {
-        send({
-          type: "done",
-          response: chatResult([p.user, assistant], { logged: p.logged }),
-        });
-        controller.close();
-      } catch {
-        // 화면이 이미 끊겼다. 저장은 끝났으므로 더 할 일이 없다
-      }
+          let assistant: ChatMessageRow;
+          try {
+            assistant = await insertMessage(
+              p.sb,
+              p.userId,
+              "assistant",
+              reply.text,
+              p.subject,
+              reply.action,
+            );
+          } catch (e) {
+            // 저장하지 못하면 done 없이 오류로 닫는다(화면은 done 없이 끝난 스트림을 실패로 본다)
+            console.error(JSON.stringify({ call: "store", error: String(e) }));
+            p.timer.mark("store");
+            logTiming(p.timer, "failed", firstDelta);
+            controller.error(new Error("store_failed"));
+            return;
+          }
+          p.timer.mark("store");
+          logTiming(p.timer, "reply", firstDelta);
+          try {
+            send({
+              type: "done",
+              response: chatResult([p.user, assistant], { logged: p.logged }),
+            });
+            controller.close();
+          } catch {
+            // 화면이 이미 끊겼다. 저장은 끝났으므로 더 할 일이 없다
+          }
+        } catch (e) {
+          // 어디서 터졌든 요청당 시간 로그 한 줄은 남긴다(이 자리는 fetch 핸들러의 catch가 받지 못한다)
+          console.error(JSON.stringify({ call: "stream", error: String(e) }));
+          logTiming(p.timer, "failed", firstDelta);
+          try {
+            controller.error(new Error("stream_failed"));
+          } catch {
+            // 이미 닫힌 스트림이다
+          }
+        }
+      })();
+      // 응답 본문을 돌려준 뒤에도 저장이 끝나야 하므로 런타임에 작업을 붙인다
+      keepAlive(work);
+      return work;
     },
   });
+}
+
+// Supabase Edge Runtime에서만 있는 전역(Deno 타입에 없어 좁게 선언한다).
+// 응답을 돌려준 뒤에도 끝나야 하는 작업을 붙인다
+declare const EdgeRuntime:
+  | { waitUntil?(work: Promise<unknown>): void }
+  | undefined;
+
+// 응답 뒤 작업이 끊기지 않게 런타임에 알린다. 이 전역이 없는 환경(로컬 deno check·테스트)에서는 그냥 넘긴다.
+// 끊기지 않는지 실측은 Task 11
+function keepAlive(work: Promise<unknown>): void {
+  try {
+    if (typeof EdgeRuntime !== "undefined") EdgeRuntime?.waitUntil?.(work);
+  } catch (e) {
+    console.error(JSON.stringify({ call: "wait_until", error: String(e) }));
+  }
 }
 
 // 이 요청이 답할 묶음과 분석. 답할 차례가 아니거나(밀림) claim 전에 실패했으면 바로 돌려줄 응답과 그 길

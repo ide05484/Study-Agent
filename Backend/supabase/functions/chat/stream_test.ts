@@ -1,5 +1,10 @@
-import { assertEquals } from "jsr:@std/assert";
-import { encodeEvent, forwardDeltas, type StreamEvent } from "./stream.ts";
+import { assertEquals, assertRejects } from "jsr:@std/assert";
+import {
+  encodeEvent,
+  forwardDeltas,
+  type StreamEvent,
+  withIdleDeadline,
+} from "./stream.ts";
 
 // 조각을 차례로 흘려보내는 가짜 스트림
 async function* deltasOf(texts: string[]): AsyncIterable<string> {
@@ -61,6 +66,46 @@ Deno.test("send가 중간에 던져도 남은 조각을 끝까지 받는다", as
   });
   assertEquals(text, "가나다");
   assertEquals(sent, ["가", "다"]);
+});
+
+Deno.test("조각이 멈추면 유휴 마감으로 끊고 오류가 그대로 올라온다", async () => {
+  let stop: ((reason: Error) => void) | null = null;
+  // 첫 조각만 보내고 멈춘 응답. 끊기면(abort) 오류로 끝난다
+  async function* stalled(): AsyncIterable<string> {
+    yield "기록";
+    await new Promise<void>((_, reject) => {
+      stop = reject;
+    });
+  }
+  let idleCalls = 0;
+  const got: string[] = [];
+  await assertRejects(
+    async () => {
+      for await (const delta of withIdleDeadline(stalled(), 5, () => {
+        idleCalls += 1;
+        stop?.(new Error("aborted"));
+      })) {
+        got.push(delta);
+      }
+    },
+    Error,
+    "aborted",
+  );
+  assertEquals(got, ["기록"]);
+  assertEquals(idleCalls, 1);
+});
+
+Deno.test("조각이 계속 오면 유휴 마감으로 끊지 않는다", async () => {
+  let idleCalls = 0;
+  const text = await forwardDeltas(
+    withIdleDeadline(deltasOf(["가", "나", "다"]), 10_000, () => {
+      idleCalls += 1;
+    }),
+    () => {},
+  );
+  assertEquals(text, "가나다");
+  // 끝난 뒤 남은 타이머도 없다(남으면 Deno 테스트가 누수로 잡는다)
+  assertEquals(idleCalls, 0);
 });
 
 Deno.test("조각이 하나도 없으면 빈 글을 돌려준다", async () => {

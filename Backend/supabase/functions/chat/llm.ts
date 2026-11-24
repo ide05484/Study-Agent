@@ -19,13 +19,20 @@ import {
   type HistoryMessage,
 } from "./context.ts";
 import { replyInstructions, type ReplyOptions } from "./reply.ts";
+import { withIdleDeadline } from "./stream.ts";
 
 const ANALYZE_MAX_OUTPUT_TOKENS = 1500;
 const REPLY_MAX_OUTPUT_TOKENS = 2000;
 // SDK 기본 재시도(2번)를 끈다. 실패하면 analysis_failed나 대체 답변으로 끝낸다.
 // timeout(ms)은 함수가 끝나기 전에 대체 답변을 저장할 시간을 남기려고 둔다
 const ANALYZE_REQUEST_OPTIONS = { maxRetries: 0, timeout: 20_000 };
+// 답변은 스트리밍이라 이 timeout이 헤더를 받는 순간 풀린다(응답을 받는 중에는 끊지 않는다).
+// 그래서 조각 사이가 멈추는 경우는 REPLY_IDLE_TIMEOUT_MS로 따로 끊는다
 const REPLY_REQUEST_OPTIONS = { maxRetries: 0, timeout: 30_000 };
+// 조각 사이(첫 조각까지 포함) 마감. 조각은 보통 1초 안에 이어지고 첫 조각까지는 reasoning으로
+// 몇 초 걸리므로 넉넉히 두되, 멈춘 응답은 Edge Function이 끝나기 전에 끊어 대체 답변을 저장한다.
+// 전체 마감을 두면 정상적으로 길게 쓰는 답변을 끊게 되므로 유휴 마감만 둔다
+const REPLY_IDLE_TIMEOUT_MS = 15_000;
 
 interface LlmResponse {
   status?: string;
@@ -103,11 +110,13 @@ ${formatCoachContext(params.ctx)}${knowledgeBlock}`;
 }
 
 // 코치 답변을 글 조각으로 흘려보낸다. 조각을 다 흘린 뒤
-// 완성되지 않은 응답(incomplete 등)이나 빈 답은 실패로 던져 부르는 쪽이 대체 답변으로 가게 한다
+// 완성되지 않은 응답(incomplete 등)이나 빈 답은 실패로 던져 부르는 쪽이 대체 답변으로 가게 한다.
+// 조각이 중간에 멈추면 유휴 마감으로 응답을 끊고, 그 오류도 같은 길로 나간다
 export async function* streamReply(
   params: ReplyParams,
 ): AsyncIterable<string> {
   const { instructions, input } = replyPrompt(params);
+  const aborter = new AbortController();
   const stream = await openai.responses.create({
     model: MODEL,
     reasoning: { effort: "low" },
@@ -115,21 +124,33 @@ export async function* streamReply(
     instructions,
     input,
     stream: true,
-  }, REPLY_REQUEST_OPTIONS);
+  }, { ...REPLY_REQUEST_OPTIONS, signal: aborter.signal });
+
+  let final: LlmResponse | null = null;
+  // 끝 이벤트는 여기서 모으고 글 조각만 흘려보낸다
+  async function* deltas(): AsyncIterable<string> {
+    for await (const event of stream) {
+      if (event.type === "response.output_text.delta") {
+        yield event.delta;
+      } else if (
+        event.type === "response.completed" ||
+        event.type === "response.incomplete" ||
+        event.type === "response.failed"
+      ) {
+        final = event.response;
+      }
+    }
+  }
 
   let text = "";
-  let final: LlmResponse | null = null;
-  for await (const event of stream) {
-    if (event.type === "response.output_text.delta") {
-      text += event.delta;
-      yield event.delta;
-    } else if (
-      event.type === "response.completed" ||
-      event.type === "response.incomplete" ||
-      event.type === "response.failed"
-    ) {
-      final = event.response;
-    }
+  const deadlined = withIdleDeadline(
+    deltas(),
+    REPLY_IDLE_TIMEOUT_MS,
+    () => aborter.abort(new Error("reply_idle_timeout")),
+  );
+  for await (const delta of deadlined) {
+    text += delta;
+    yield delta;
   }
   // 끝 이벤트 없이 스트림이 닫혔으면 완성되지 않은 응답과 같이 실패로 본다
   checkResponse("reply", final ?? {});
