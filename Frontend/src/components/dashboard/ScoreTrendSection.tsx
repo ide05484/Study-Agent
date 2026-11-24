@@ -15,7 +15,7 @@ export default function ScoreTrendSection() {
   const { exams, loading, error } = useScoreTrend()
   const [picked, setPicked] = useState<Subject | null>(null)
 
-  if (loading) return <p className="text-muted">불러오는 중…</p>
+  if (loading) return <Notice>불러오는 중…</Notice>
   if (error) return <Notice tone="error">{error}</Notice>
   if (exams.length === 0) {
     return (
