@@ -1,4 +1,4 @@
-import type { HeatDay, HeatLevel } from '../../hooks/useDashboard.ts'
+import type { HeatDay, HeatLevel } from '../../libs/dashboard.ts'
 import { formatMonthDay } from '../../libs/date.ts'
 import { formatMinutes } from '../../libs/studyTime.ts'
 
