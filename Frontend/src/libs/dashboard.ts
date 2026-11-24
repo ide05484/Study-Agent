@@ -1,8 +1,8 @@
 import type { Subject } from '../interfaces/subject.ts'
 import type { Book, BookUnit, DailyTaskWithBook } from '../interfaces/study.ts'
 import { completedUnits, isBookFinished } from './books.ts'
-import { addDays } from './date.ts'
-import { studyTimeLevel } from './studyTime.ts'
+import { addDays, formatMonthDay } from './date.ts'
+import { formatMinutes, studyTimeLevel } from './studyTime.ts'
 import { SUBJECTS } from './subjects.ts'
 
 // 공부 잔디 표시 기간 (480px 폭 기준)
@@ -55,6 +55,23 @@ export function buildHeat(
     if (date > today) return { date, kind: 'future' }
     return heatDay(date, minutesByDate.get(date), byDate.get(date) ?? [], studied.has(date))
   })
+}
+
+// 잔디 칸 설명(마우스 올림·읽기·눌렀을 때 줄). 오늘 뒤 칸은 설명이 없다
+export function heatDayLabel(day: HeatDay): string | undefined {
+  const date = formatMonthDay(day.date)
+  switch (day.kind) {
+    case 'future':
+      return undefined
+    case 'time':
+      return `${date} · 순공 ${formatMinutes(day.minutes)}`
+    case 'dot':
+      return day.percent === null
+        ? `${date} · 순공시간 안 적음, 공부 기록 있음`
+        : `${date} · 순공시간 안 적음, 분량 ${day.percent}%`
+    case 'empty':
+      return `${date} · 기록 없음`
+  }
 }
 
 // 순공시간이 있으면 그 시간으로, 없으면 분량 진행률로 점을 찍는다

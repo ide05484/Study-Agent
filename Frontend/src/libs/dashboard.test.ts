@@ -7,6 +7,7 @@ import {
   buildWeekly,
   countStreak,
   heatDay,
+  heatDayLabel,
   HEATMAP_WEEKS,
   STREAK_MAX_DAYS,
   type HeatDay,
@@ -66,6 +67,27 @@ describe('heatDay', () => {
   it('그 밖은 empty', () => {
     expect(heatDay(date, undefined, [task('pending'), task('skipped')], false)).toEqual({ date, kind: 'empty' })
     expect(heatDay(date, undefined, [], false)).toEqual({ date, kind: 'empty' })
+  })
+})
+
+describe('heatDayLabel', () => {
+  const date = '2026-11-13'
+
+  it('순공시간이 있으면 시간을 보인다', () => {
+    expect(heatDayLabel({ date, kind: 'time', minutes: 200, level: 3 })).toBe('11월 13일 · 순공 3시간 20분')
+  })
+
+  it('순공시간을 안 적은 날은 분량 진행률이나 공부 기록 있음을 보인다', () => {
+    expect(heatDayLabel({ date, kind: 'dot', percent: 75 })).toBe('11월 13일 · 순공시간 안 적음, 분량 75%')
+    expect(heatDayLabel({ date, kind: 'dot', percent: null })).toBe('11월 13일 · 순공시간 안 적음, 공부 기록 있음')
+  })
+
+  it('기록이 없는 날은 기록 없음', () => {
+    expect(heatDayLabel({ date, kind: 'empty' })).toBe('11월 13일 · 기록 없음')
+  })
+
+  it('오늘 뒤 날짜는 문구가 없다', () => {
+    expect(heatDayLabel({ date, kind: 'future' })).toBeUndefined()
   })
 })
 
