@@ -86,6 +86,7 @@ npm run dev       # 개발 서버 http://localhost:5173
 npm run build     # tsc -b 타입 체크 + vite build (+ PWA 서비스워커)
 npm run lint      # oxlint
 npm run format    # Prettier로 포맷 (format:check는 확인만)
+npm test          # Vitest (libs/ 순수 함수 테스트)
 ```
 
 Backend (`Backend/`). 개발은 Docker 없이 클라우드의 개발용 Supabase 프로젝트를 쓴다(`npx supabase link` 필요, [LOCAL_DEV.md](LOCAL_DEV.md)):
@@ -102,4 +103,4 @@ npm run mock:sql -- <USER_ID>  # Mock 데이터를 한 사용자에게 넣는 SQ
 ```
 `db push`·`functions deploy`·`secrets set`은 클라우드를 바꾸므로 사용자가 요청할 때만 실행한다. Docker 로컬 Supabase용 `start`/`stop`/`db:reset`/`functions:serve`/`gen:types:local`도 남아 있다.
 
-Frontend 테스트 도구는 아직 없다. OpenAI·Supabase를 import하는 파일은 테스트에서 불러오지 않도록 순수 로직을 따로 둔다(예: `_shared/plan.ts`).
+Frontend는 Vitest로 `libs/` 순수 함수만 테스트한다(`libs/<이름>.test.ts`). 컴포넌트·DOM 테스트는 아직 없다. OpenAI·Supabase를 import하는 파일은 테스트에서 불러오지 않도록 순수 로직을 따로 둔다(예: `_shared/plan.ts`, `libs/dashboard.ts`).

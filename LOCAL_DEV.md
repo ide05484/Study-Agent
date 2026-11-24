@@ -69,13 +69,16 @@ npm run dev                  # http://localhost:5173
 
 값은 대시보드 → Project Settings → API Keys에 있다. Publishable key는 브라우저에 노출돼도 되는 공개용 키이고, `.env.local`은 git에 올라가지 않는다.
 
-### 빌드 확인
+### 빌드·테스트 확인
 
 ```bash
 npm run lint      # oxlint
+npm test          # Vitest: libs/ 순수 함수 테스트 (libs/<이름>.test.ts)
 npm run build     # 타입 체크(tsc -b) + 프로덕션 빌드 → dist/
 npm run preview   # 빌드 결과를 http://localhost:4173 에서 확인
 ```
+
+테스트는 `libs/`의 순수 함수만 다룬다(컴포넌트·DOM 테스트는 없다). Supabase를 import하는 `api/`·`hooks/`는 테스트에서 불러오지 않는다.
 
 PWA(서비스워커, 설치, 푸시)는 `npm run dev`에서는 동작하지 않는다. `build` → `preview`로 확인한다.
 
