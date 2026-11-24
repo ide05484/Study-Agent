@@ -1,5 +1,6 @@
 import { Link } from 'react-router'
 import StudyHeatmap from '../components/dashboard/StudyHeatmap.tsx'
+import ScoreTrendSection from '../components/dashboard/ScoreTrendSection.tsx'
 import SubjectProgressList from '../components/dashboard/SubjectProgressList.tsx'
 import Chevron from '../components/ui/Chevron.tsx'
 import Notice from '../components/ui/Notice.tsx'
@@ -8,8 +9,7 @@ import { useDashboard } from '../hooks/useDashboard.ts'
 import { withUnit } from '../libs/books.ts'
 import { SUBJECT_LABELS } from '../libs/subjects.ts'
 
-// 현재 공부상태: 공부 잔디 → 연속 공부 → 이번주 목표량 → 과목별 진도율 (영역은 괘선으로 구분)
-// TODO: 모의고사 점수 추이
+// 현재 공부상태: 공부 잔디 → 연속 공부 → 이번주 목표량 → 과목별 진도율 → 모의고사 점수 추이 (영역은 괘선으로 구분)
 export default function DashboardPage() {
   const { data, error } = useDashboard()
 
@@ -61,6 +61,10 @@ export default function DashboardPage() {
 
       <Section title="과목별 진도율">
         <SubjectProgressList items={data.subjects} />
+      </Section>
+
+      <Section title="모의고사 점수 추이">
+        <ScoreTrendSection />
       </Section>
     </div>
   )

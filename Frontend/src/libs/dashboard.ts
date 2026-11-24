@@ -1,5 +1,6 @@
 import type { Subject } from '../interfaces/subject.ts'
 import type { Book, BookUnit, DailyTaskWithBook } from '../interfaces/study.ts'
+import type { MockExam } from '../interfaces/mockExam.ts'
 import { completedUnits, isBookFinished } from './books.ts'
 import { addDays, formatMonthDay } from './date.ts'
 import { formatMinutes, studyTimeLevel } from './studyTime.ts'
@@ -138,4 +139,9 @@ export function buildSubjects(books: Book[]): SubjectProgress[] {
       hasBooks: own.length > 0,
     }
   })
+}
+
+// 점수 추이의 처음 과목: 점수가 있는 첫 과목(과목 순서대로). 하나도 없으면 첫 과목
+export function defaultTrendSubject(exams: MockExam[]): Subject {
+  return SUBJECTS.find((subject) => exams.some((exam) => exam.scores.some((s) => s.subject === subject))) ?? SUBJECTS[0]
 }

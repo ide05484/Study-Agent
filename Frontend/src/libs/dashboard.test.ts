@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { MockExam } from '../interfaces/mockExam.ts'
+import type { Subject } from '../interfaces/subject.ts'
 import type { Book, DailyTaskWithBook, TaskStatus } from '../interfaces/study.ts'
 import { addDays } from './date.ts'
 import {
@@ -6,6 +8,7 @@ import {
   buildSubjects,
   buildWeekly,
   countStreak,
+  defaultTrendSubject,
   heatDay,
   heatDayLabel,
   HEATMAP_WEEKS,
@@ -228,5 +231,26 @@ describe('buildSubjects', () => {
     const korean = buildSubjects([finished, doing]).find((s) => s.subject === 'korean')
     expect(korean?.remaining.map((b) => b.id)).toEqual(['doing'])
     expect(korean?.hasBooks).toBe(true)
+  })
+})
+
+describe('defaultTrendSubject', () => {
+  function exam(subjects: Subject[]): MockExam {
+    return {
+      id: 'e',
+      name: '모의고사',
+      kind: 'mock',
+      taken_on: '2026-11-10',
+      scores: subjects.map((subject) => ({ subject, score: 80 })),
+    } as MockExam
+  }
+
+  it('점수가 없으면 첫 과목', () => {
+    expect(defaultTrendSubject([])).toBe('korean')
+    expect(defaultTrendSubject([exam([])])).toBe('korean')
+  })
+
+  it('점수가 있는 첫 과목(과목 순서 기준)', () => {
+    expect(defaultTrendSubject([exam(['public_health']), exam(['english'])])).toBe('english')
   })
 })
