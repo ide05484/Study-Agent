@@ -29,7 +29,6 @@ const REPLY_REQUEST_OPTIONS = { maxRetries: 0, timeout: 30_000 };
 
 interface LlmResponse {
   status?: string;
-  output_text: string;
   usage?: unknown;
 }
 
@@ -73,7 +72,8 @@ export async function analyzeMessage(
   return parseAnalysis(JSON.parse(response.output_text), books);
 }
 
-export async function generateReply(params: {
+// 답변 GPT에 넘기는 것. 지침·문맥 조립에 필요한 값이 모두 들어 있다
+export interface ReplyParams {
   content: string;
   intent: Intent;
   ctx: CoachContext;
@@ -81,7 +81,10 @@ export async function generateReply(params: {
   // formatKnowledge 결과. 없으면 ""
   knowledge: string;
   options: ReplyOptions;
-}): Promise<string> {
+}
+
+// 답변 지침(말투·의도별 지침 + 공부 현황 + 공부법)과 대화 입력을 조립한다
+function replyPrompt(params: ReplyParams) {
   const knowledgeBlock = params.knowledge
     ? `\n\n아래는 참고할 공부법이다.\n${params.knowledge}`
     : "";
@@ -90,18 +93,45 @@ export async function generateReply(params: {
 아래는 이 수험생의 공부 현황이다. 여기 있는 수치와 사실만 말한다.
 ${formatCoachContext(params.ctx)}${knowledgeBlock}`;
 
-  const response = await openai.responses.create({
-    model: MODEL,
-    reasoning: { effort: "low" },
-    max_output_tokens: REPLY_MAX_OUTPUT_TOKENS,
+  return {
     instructions,
     input: [
       ...params.history.map((m) => ({ role: m.role, content: m.content })),
       { role: "user" as const, content: params.content },
     ],
+  };
+}
+
+// 코치 답변을 글 조각으로 흘려보낸다. 조각을 다 흘린 뒤
+// 완성되지 않은 응답(incomplete 등)이나 빈 답은 실패로 던져 부르는 쪽이 대체 답변으로 가게 한다
+export async function* streamReply(
+  params: ReplyParams,
+): AsyncIterable<string> {
+  const { instructions, input } = replyPrompt(params);
+  const stream = await openai.responses.create({
+    model: MODEL,
+    reasoning: { effort: "low" },
+    max_output_tokens: REPLY_MAX_OUTPUT_TOKENS,
+    instructions,
+    input,
+    stream: true,
   }, REPLY_REQUEST_OPTIONS);
-  checkResponse("reply", response);
-  const reply = response.output_text.trim();
-  if (!reply) throw new Error("reply_empty");
-  return reply;
+
+  let text = "";
+  let final: LlmResponse | null = null;
+  for await (const event of stream) {
+    if (event.type === "response.output_text.delta") {
+      text += event.delta;
+      yield event.delta;
+    } else if (
+      event.type === "response.completed" ||
+      event.type === "response.incomplete" ||
+      event.type === "response.failed"
+    ) {
+      final = event.response;
+    }
+  }
+  // 끝 이벤트 없이 스트림이 닫혔으면 완성되지 않은 응답과 같이 실패로 본다
+  checkResponse("reply", final ?? {});
+  if (!text.trim()) throw new Error("reply_empty");
 }

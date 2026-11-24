@@ -62,3 +62,11 @@ export interface ChatResponse {
   // 더 새 글이 있어 이 요청의 답변을 건너뛰었으면 true
   superseded: boolean
 }
+
+// 답변 GPT가 필요한 경로의 응답은 NDJSON 스트림으로 온다
+// (`Content-Type: application/x-ndjson`, 줄마다 JSON 하나가 이 타입이다).
+// delta는 GPT가 새로 만든 글 조각이고, done은 저장이 끝난 ChatResponse다.
+// done 없이 스트림이 끝나면 실패다(저장에 실패한 경우).
+// 그 밖의 경로(칩·사용법·교재 추가·순공시간만·하루 상한·정해진 문구)는 `application/json`으로 ChatResponse가 한 번에 온다.
+// 백엔드 chat/stream.ts의 `StreamEvent`와 같은 모양이다
+export type StreamEvent = { type: 'delta'; text: string } | { type: 'done'; response: ChatResponse }

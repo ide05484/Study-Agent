@@ -76,7 +76,7 @@ import {
   loadsTips,
   withoutSavedTip,
 } from "./knowledge.ts";
-import { analyzeMessage, generateReply } from "./llm.ts";
+import { analyzeMessage, type ReplyParams, streamReply } from "./llm.ts";
 import { type ChatRequest, parseChatRequest } from "./request.ts";
 import { chatResult } from "./response.ts";
 import {
@@ -86,6 +86,7 @@ import {
   studyTimeReply,
   tipSavedReply,
 } from "./reply.ts";
+import { encodeEvent, forwardDeltas, type StreamEvent } from "./stream.ts";
 import { createTimer, type Timer, type TimingPath } from "./timing.ts";
 import {
   appendWrapUp,
@@ -102,14 +103,27 @@ const MAX_CONTENT_LENGTH = 1000;
 interface Reply {
   text: string;
   action: ChatAction | null;
-  // 답변 GPT를 부르려 했으면 true. 정해진 문구로 끝났으면 false(시간 로그의 path)
-  generated: boolean;
 }
 
-// 처리가 끝난 응답과 시간 로그에 남길 길
+// 답변 GPT가 필요한 길. params로 GPT를 부르고 받은 전체 글을 finish에 넣어 최종 답을 만든다.
+// GPT가 실패하거나 빈 답이면 fallback을 쓴다(그래도 시간 로그의 path는 reply다)
+interface GeneratePlan {
+  params: ReplyParams;
+  finish(text: string): Reply;
+  fallback(): Reply;
+}
+
+// 답을 만드는 길. text면 정해진 글을 바로 저장해 JSON 한 번으로 돌려주고,
+// generate면 답변 GPT 조각을 흘려보내는 스트림으로 돌려준다
+type ReplyPlan =
+  | { kind: "text"; reply: Reply; path: "fixed" | "reply" }
+  | { kind: "generate"; plan: GeneratePlan };
+
+// 처리가 끝난 응답과 시간 로그에 남길 길.
+// path가 null이면 응답이 돌아간 뒤에도 본문이 흐르는 스트림이라 로그를 스트림 안에서 남긴다
 interface Handled {
   response: Response;
-  path: TimingPath;
+  path: TimingPath | null;
 }
 
 export default {
@@ -133,16 +147,28 @@ export default {
         request,
         timer,
       );
-      console.log(JSON.stringify(timer.report(path)));
+      if (path !== null) logTiming(timer, path);
       return response;
     } catch (e) {
       // DB 오류 원문은 로그에만 남기고 응답에는 고정 코드만 보낸다
       console.error(JSON.stringify({ call: "handle", error: String(e) }));
-      console.log(JSON.stringify(timer.report("failed")));
+      logTiming(timer, "failed");
       return errorResponse("server_error");
     }
   }),
 };
+
+// 시간 로그 한 줄. firstDelta는 요청 시작부터 첫 글자까지의 ms로, 스트림 길에서만 넣는다
+// (단계가 아니라 겹치는 구간이라 mark로는 재지 못한다)
+function logTiming(
+  timer: Timer,
+  path: TimingPath,
+  firstDelta: number | null = null,
+): void {
+  const report = timer.report(path);
+  if (firstDelta !== null) report.stages.first_delta = Math.round(firstDelta);
+  console.log(JSON.stringify(report));
+}
 
 async function readRequest(req: Request): Promise<ChatRequest | null> {
   try {
@@ -313,7 +339,7 @@ async function handleMessage(
   const studyTimeInvalid = analysis.studyTimeInvalid ||
     (analysis.studyTime !== null && savedTime === null);
 
-  const reply = await buildReply({
+  const plan = await buildReply({
     sb,
     // 분석과 같은 길이 상한(최근 10개·4000자)으로 자른다
     content: bundleInput(bundle.map((m) => m.content)),
@@ -331,25 +357,122 @@ async function handleMessage(
     asked,
     timer,
   });
-  if (recorded.length > 0 && studyTimeInvalid) {
-    reply.text = `${reply.text}\n${STUDY_TIME_ASK}`;
+  // 기록은 있는데 순공시간을 저장하지 못했으면 답 끝에 다시 묻는 문장을 붙인다
+  // (스트림 길에서는 전체 글을 받은 뒤에 붙는다)
+  const withStudyTimeAsk = (reply: Reply): Reply =>
+    recorded.length > 0 && studyTimeInvalid
+      ? { ...reply, text: `${reply.text}\n${STUDY_TIME_ASK}` }
+      : reply;
+  const logged = recorded.length > 0;
+
+  if (plan.kind === "text") {
+    const reply = withStudyTimeAsk(plan.reply);
+    const assistant = await insertMessage(
+      sb,
+      userId,
+      "assistant",
+      reply.text,
+      analysis.subject,
+      reply.action,
+    );
+    timer.mark("store");
+    return {
+      response: Response.json(chatResult([user, assistant], { logged })),
+      path: plan.path,
+    };
   }
 
-  const assistant = await insertMessage(
-    sb,
-    userId,
-    "assistant",
-    reply.text,
-    analysis.subject,
-    reply.action,
-  );
-  timer.mark("store");
+  // 답변 GPT가 필요한 길만 조각을 흘려보낸다. 코치 메시지 저장과 시간 로그는 스트림 안에서 끝낸다
   return {
-    response: Response.json(
-      chatResult([user, assistant], { logged: recorded.length > 0 }),
+    response: new Response(
+      replyStream({
+        sb,
+        userId,
+        user,
+        plan: plan.plan,
+        subject: analysis.subject,
+        logged,
+        withStudyTimeAsk,
+        timer,
+      }),
+      { headers: { "content-type": "application/x-ndjson" } },
     ),
-    path: reply.generated ? "reply" : "fixed",
+    path: null,
   };
+}
+
+// 답변 GPT 경로의 응답 본문(NDJSON 한 줄씩).
+// 조각을 delta로 보내고, 모은 전체 글로 최종 답을 만들어 코치 메시지를 저장한 뒤
+// done으로 JSON 경로와 같은 ChatResponse를 보낸다.
+// 화면이 끊겨 보내기가 실패해도 저장까지 끝까지 가고, 저장이 실패하면 done 없이 오류로 닫는다
+function replyStream(p: {
+  sb: SupabaseClient;
+  userId: string;
+  user: ChatMessageRow;
+  plan: GeneratePlan;
+  subject: ChatMessageRow["subject"];
+  logged: boolean;
+  withStudyTimeAsk: (reply: Reply) => Reply;
+  timer: Timer;
+}): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    async start(controller) {
+      const send = (event: StreamEvent): void => {
+        controller.enqueue(encoder.encode(encodeEvent(event)));
+      };
+      // 요청 시작부터 첫 글자까지 걸린 ms(사용자가 실제로 기다린 시간)
+      let firstDelta: number | null = null;
+      let reply: Reply;
+      try {
+        const text = await forwardDeltas(
+          streamReply(p.plan.params),
+          (event) => {
+            // report는 타이머를 바꾸지 않는다. 여기서는 요청 시작부터의 total만 쓴다
+            firstDelta ??= p.timer.report("reply").total;
+            send(event);
+          },
+        );
+        p.timer.mark("reply");
+        reply = p.plan.finish(text.trim());
+      } catch (e) {
+        p.timer.mark("reply");
+        console.error(JSON.stringify({ call: "reply", error: String(e) }));
+        reply = p.plan.fallback();
+      }
+      reply = p.withStudyTimeAsk(reply);
+
+      let assistant: ChatMessageRow;
+      try {
+        assistant = await insertMessage(
+          p.sb,
+          p.userId,
+          "assistant",
+          reply.text,
+          p.subject,
+          reply.action,
+        );
+      } catch (e) {
+        // 저장하지 못하면 done 없이 오류로 닫는다(화면은 done 없이 끝난 스트림을 실패로 본다)
+        console.error(JSON.stringify({ call: "store", error: String(e) }));
+        p.timer.mark("store");
+        logTiming(p.timer, "failed", firstDelta);
+        controller.error(new Error("store_failed"));
+        return;
+      }
+      p.timer.mark("store");
+      logTiming(p.timer, "reply", firstDelta);
+      try {
+        send({
+          type: "done",
+          response: chatResult([p.user, assistant], { logged: p.logged }),
+        });
+        controller.close();
+      } catch {
+        // 화면이 이미 끊겼다. 저장은 끝났으므로 더 할 일이 없다
+      }
+    },
+  });
 }
 
 // 이 요청이 답할 묶음과 분석. 답할 차례가 아니거나(밀림) claim 전에 실패했으면 바로 돌려줄 응답과 그 길
@@ -654,16 +777,19 @@ async function buildReply(p: {
   // 직전 코치 메시지가 물은 것
   asked: AskedAbout;
   timer: Timer;
-}): Promise<Reply> {
+}): Promise<ReplyPlan> {
   const { intent, subject, knowledge } = p.analysis;
   const hasLogs = p.recorded.length > 0;
   // 정해진 문구로 답할 때도 이번에 저장한 잘 맞은 방법은 알린다
   const withTip = (text: string): string =>
     p.savedTip ? `${text}\n${tipSavedReply(p.savedTip.subject)}` : text;
-  const fixed = (text: string, action: ChatAction | null = null): Reply => ({
-    text: withTip(text),
-    action,
-    generated: false,
+  const fixed = (
+    text: string,
+    action: ChatAction | null = null,
+  ): ReplyPlan => ({
+    kind: "text",
+    reply: { text: withTip(text), action },
+    path: "fixed",
   });
 
   // 순공시간을 저장하지 못한 메시지는 의도보다 먼저 다시 묻는다(기록이 있으면 답 끝에 붙인다).
@@ -701,20 +827,24 @@ async function buildReply(p: {
     studyTimeAsk: p.studyTimeInvalid,
     asked: p.asked,
   });
-  const closing = (text: string, generated = false): Reply =>
+  const closing = (text: string): Reply =>
     askWrapUp
-      ? { text: appendWrapUp(text), action: WRAP_UP_ACTION, generated }
-      : { text, action: null, generated };
+      ? { text: appendWrapUp(text), action: WRAP_UP_ACTION }
+      : { text, action: null };
 
   if (!hasLogs && intent === "study_time" && p.savedTime) {
-    return closing(
-      withTip(studyTimeReply(p.savedTime.total, p.savedTime.date, p.today)),
-    );
+    return {
+      kind: "text",
+      reply: closing(
+        withTip(studyTimeReply(p.savedTime.total, p.savedTime.date, p.today)),
+      ),
+      path: "fixed",
+    };
   }
 
-  // 저장은 끝났으므로 현황 조회나 답변 호출이 실패해도 500 대신 대체 답변을 돌려준다.
+  // 저장은 끝났으므로 현황 조회가 실패해도 500 대신 대체 답변을 돌려준다.
   // 조회가 실패하면 처음에 읽은 교재만으로 대체 답변을 만든다
-  let ctx: CoachContext = {
+  const booksOnly: CoachContext = {
     today: p.today,
     examDate: p.examDate,
     books: p.books,
@@ -722,8 +852,6 @@ async function buildReply(p: {
     recentLogs: [],
     mockExams: [],
   };
-  // 문맥 조회가 끝났는지. 실패한 시간을 어느 단계에 더할지 정한다
-  let contextLoaded = false;
   try {
     const [loaded, history, known] = await Promise.all([
       loadCoachContext(p.sb, p.today, p.examDate),
@@ -740,36 +868,47 @@ async function buildReply(p: {
       }),
     ]);
     p.timer.mark("context");
-    contextLoaded = true;
-    ctx = loaded;
     const tips = withoutSavedTip(known.tips, p.savedTip);
-    const text = await generateReply({
-      content: p.content,
-      intent: replyIntent,
-      ctx,
-      history,
-      knowledge: formatKnowledge(known.sections, tips),
-      options: {
-        savedStudyTime: p.savedTime
-          ? savedStudyTimeLabel(p.savedTime.total, p.savedTime.date, p.today)
-          : null,
-        hasKnowledge: known.sections.length > 0,
-        hasTips: tips.length > 0,
-        hardTimes: knowledge.includes("mental"),
-        savedTip: p.savedTip,
-        closingQuestion: askWrapUp,
+    return {
+      kind: "generate",
+      plan: {
+        params: {
+          content: p.content,
+          intent: replyIntent,
+          ctx: loaded,
+          history,
+          knowledge: formatKnowledge(known.sections, tips),
+          options: {
+            savedStudyTime: p.savedTime
+              ? savedStudyTimeLabel(
+                p.savedTime.total,
+                p.savedTime.date,
+                p.today,
+              )
+              : null,
+            hasKnowledge: known.sections.length > 0,
+            hasTips: tips.length > 0,
+            hardTimes: knowledge.includes("mental"),
+            savedTip: p.savedTip,
+            closingQuestion: askWrapUp,
+          },
+        },
+        finish: (text) => closing(text),
+        fallback: () =>
+          closing(fallbackReply(p.recorded, loaded, p.savedTime, p.savedTip)),
       },
-    });
-    p.timer.mark("reply");
-    return closing(text, true);
+    };
   } catch (e) {
-    p.timer.mark(contextLoaded ? "reply" : "context");
+    p.timer.mark("context");
     console.error(JSON.stringify({ call: "reply", error: String(e) }));
-    // 현황 조회나 답변 호출이 실패해 대체 답변으로 갔어도 답변 GPT 경로로 센다
-    return closing(
-      fallbackReply(p.recorded, ctx, p.savedTime, p.savedTip),
-      true,
-    );
+    // 현황 조회가 실패해 대체 답변으로 갔어도 답변 GPT 경로로 센다
+    return {
+      kind: "text",
+      reply: closing(
+        fallbackReply(p.recorded, booksOnly, p.savedTime, p.savedTip),
+      ),
+      path: "reply",
+    };
   }
 }
 
