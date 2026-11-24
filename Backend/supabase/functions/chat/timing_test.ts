@@ -58,6 +58,14 @@ Deno.test("단계를 하나도 mark하지 않아도 stages는 빈 객체다", ()
   });
 });
 
+Deno.test("실패로 중간에 끊긴 단계도 그때까지의 시간이 그 단계에 들어간다", () => {
+  const timer = createTimer(fakeClock([0, 30000, 30040]));
+  timer.mark("analyze");
+  const report = timer.report("failed");
+  assertEquals(report.stages, { analyze: 30000 });
+  assertEquals(report.total, 30040);
+});
+
 Deno.test("ms는 정수로 반올림한다", () => {
   const timer = createTimer(fakeClock([0, 10.4, 20.6]));
   timer.mark("load");

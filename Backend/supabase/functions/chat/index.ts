@@ -401,6 +401,7 @@ async function analyzeBundle(p: {
     if (end < 0) return done(supersededResponse(inserted), "superseded");
     bundle = unhandled.slice(0, end + 1);
   } catch (e) {
+    timer.mark("bundle");
     console.error(JSON.stringify({ call: "load_bundle", error: String(e) }));
     return await failBefore(errorResponse("server_error"));
   }
@@ -416,6 +417,7 @@ async function analyzeBundle(p: {
     );
     timer.mark("analyze");
   } catch (e) {
+    timer.mark("analyze");
     console.error(JSON.stringify({ call: "analyze", error: String(e) }));
     return await failBefore(
       Response.json({ error: "analysis_failed" }, { status: 502 }),
@@ -427,6 +429,7 @@ async function analyzeBundle(p: {
     claimed = await claimUserMessages(sb, inserted.id, day, timezone);
     timer.mark("claim");
   } catch (e) {
+    timer.mark("claim");
     console.error(JSON.stringify({ call: "claim", error: String(e) }));
     return await failBefore(errorResponse("server_error"));
   }
@@ -719,6 +722,8 @@ async function buildReply(p: {
     recentLogs: [],
     mockExams: [],
   };
+  // 문맥 조회가 끝났는지. 실패한 시간을 어느 단계에 더할지 정한다
+  let contextLoaded = false;
   try {
     const [loaded, history, known] = await Promise.all([
       loadCoachContext(p.sb, p.today, p.examDate),
@@ -735,6 +740,7 @@ async function buildReply(p: {
       }),
     ]);
     p.timer.mark("context");
+    contextLoaded = true;
     ctx = loaded;
     const tips = withoutSavedTip(known.tips, p.savedTip);
     const text = await generateReply({
@@ -757,6 +763,7 @@ async function buildReply(p: {
     p.timer.mark("reply");
     return closing(text, true);
   } catch (e) {
+    p.timer.mark(contextLoaded ? "reply" : "context");
     console.error(JSON.stringify({ call: "reply", error: String(e) }));
     // 현황 조회나 답변 호출이 실패해 대체 답변으로 갔어도 답변 GPT 경로로 센다
     return closing(
