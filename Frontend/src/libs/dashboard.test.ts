@@ -80,6 +80,16 @@ describe('buildHeat', () => {
     expect(heat.slice(11).every((day) => day.kind === 'future')).toBe(true)
   })
 
+  // 새벽 1시에 앱을 열면 todayKey()가 전날(공부 날짜)을 돌려준다. 그때 달력상 오늘은 아직 future여야 한다
+  it('새벽 경계: today가 공부 날짜(전날)면 달력상 다음 날은 future', () => {
+    const start = '2026-07-06'
+    const studyDay = addDays(start, 10) // 달력상 11번째 날 새벽 1시 → 공부 날짜는 10번째 날
+    const heat = buildHeat(start, studyDay, [], new Set([studyDay]), [{ study_date: studyDay, minutes: 200 }])
+    const byDate = new Map(heat.map((day) => [day.date, day]))
+    expect(byDate.get(studyDay)).toEqual({ date: studyDay, kind: 'time', minutes: 200, level: 2 })
+    expect(byDate.get(addDays(studyDay, 1))).toEqual({ date: addDays(studyDay, 1), kind: 'future' })
+  })
+
   it('날짜별로 순공시간·분량·공부 기록을 합쳐 칸을 만든다', () => {
     const start = '2026-07-06'
     const heat = buildHeat(
