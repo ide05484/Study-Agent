@@ -1,0 +1,633 @@
+// chat 분석 GPT의 생각(reasoning) 수준만 바꿔 속도와 결과를 비교한다(Task 10a).
+// chat/llm.ts의 analyzeMessage와 같은 지침·스키마·출력 상한으로 부르고 reasoning.effort만 다르게 준다.
+// 가짜 교재와 합성 문장만 쓴다. 실제 OpenAI를 부르므로 비용이 든다(기본값: effort 3개 x 표본 24개 x 3번).
+//
+// 사용: npm run analyze:compare -- [--efforts low,minimal,none] [--repeat 3] [--out 결과.json]
+import { readFileSync, writeFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
+import OpenAI from "openai";
+import {
+  type Analysis,
+  ANALYSIS_SCHEMA,
+  type BookRef,
+  parseAnalysis,
+} from "../supabase/functions/chat/analysis.ts";
+import {
+  analysisInstructions,
+  type AskedAbout,
+  bundleInput,
+} from "../supabase/functions/chat/analysisPrompt.ts";
+import type { BookDraft } from "../supabase/functions/chat/bookDraft.ts";
+
+// _shared/openai.ts의 MODEL과 같아야 한다. 그 파일은 Deno 전용이라 불러올 수 없어 값을 복사했다. 두 곳을 맞춰야 한다
+const MODEL = "gpt-5.6";
+// chat/llm.ts의 ANALYZE_MAX_OUTPUT_TOKENS, ANALYZE_REQUEST_OPTIONS와 같게 맞춘다
+const MAX_OUTPUT_TOKENS = 1500;
+const REQUEST_OPTIONS = { maxRetries: 0, timeout: 20_000 };
+
+type Effort = NonNullable<
+  NonNullable<OpenAI.Responses.ResponseCreateParamsNonStreaming["reasoning"]>["effort"]
+>;
+const EFFORT_NAMES: readonly Effort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+// 다른 effort의 결과를 이 값의 첫 결과와 견준다
+const BASELINE: Effort = "low";
+
+const USAGE = "사용: npm run analyze:compare -- [--efforts low,minimal,none] [--repeat 3] [--out 결과.json]";
+const DEFAULT_EFFORTS = "low,minimal,none";
+const DEFAULT_REPEAT = 3;
+const MAX_REPEAT = 10;
+
+// 표본에서 쓰는 오늘 날짜. 분석 지침에 들어가는 값이라 고정해 둔다
+const TODAY = "2026-12-01";
+
+// 가짜 교재. 쪽 단위 교재는 없다(교재 단위는 day·chapter·session뿐이고, 쪽 숫자는 분량에 넣지 않는 것이 맞다)
+const BOOKS: BookRef[] = [
+  {
+    id: "b0000000-0000-4000-8000-000000000001",
+    subject: "korean",
+    title: "국어 문법 기본서",
+    unit: "chapter",
+    total_units: 20,
+    current_round: 1,
+    current_unit: 6,
+    target_rounds: 2,
+  },
+  {
+    id: "b0000000-0000-4000-8000-000000000002",
+    subject: "korean",
+    title: "국어 어휘 단어장",
+    unit: "day",
+    total_units: 60,
+    current_round: 1,
+    current_unit: 10,
+    target_rounds: 3,
+  },
+  {
+    id: "b0000000-0000-4000-8000-000000000003",
+    subject: "english",
+    title: "영어 기출 문제집",
+    unit: "session",
+    total_units: 20,
+    current_round: 1,
+    current_unit: 4,
+    target_rounds: 2,
+  },
+  {
+    id: "b0000000-0000-4000-8000-000000000004",
+    subject: "public_health",
+    title: "공중보건 기본서 인강",
+    unit: "session",
+    total_units: 40,
+    current_round: 1,
+    current_unit: 12,
+    target_rounds: 2,
+  },
+  {
+    id: "b0000000-0000-4000-8000-000000000005",
+    subject: "health_admin",
+    title: "보건행정 기본서",
+    unit: "chapter",
+    total_units: 12,
+    current_round: 2,
+    current_unit: 3,
+    target_rounds: 3,
+  },
+];
+
+interface Sample {
+  name: string;
+  // 이 표본이 덮는 경우
+  covers: string;
+  // 둘 이상이면 연달아 보낸 글 묶음
+  contents: string[];
+  asked?: AskedAbout;
+  pending?: BookDraft;
+  // 학습 기록·순공시간 표본. 채택 기준에서 차이가 0건이어야 하는 표본이다
+  critical?: boolean;
+}
+
+const SAMPLES: Sample[] = [
+  {
+    name: "기록-쪽 범위",
+    covers: "쪽 범위(분량 아님)와 문제 수·틀린 수, 교재 하나뿐인 과목",
+    contents: ["보건행정 30~70페이지 공부했고 기출 20문제 풀어서 5개 틀렸어"],
+    critical: true,
+  },
+  {
+    name: "기록-챕터",
+    covers: "챕터 단위 'N까지'",
+    contents: ["보건행정 기본서 5챕터까지 끝냈어"],
+    critical: true,
+  },
+  {
+    name: "기록-Day",
+    covers: "Day 단위, 같은 과목 교재 두 권 중 교재명으로 지정",
+    contents: ["국어 어휘 단어장 Day 14까지 외웠어"],
+    critical: true,
+  },
+  {
+    name: "기록-인강 범위",
+    covers: "회차(강) 범위",
+    contents: ["공중보건 인강 15~17강 들었어"],
+    critical: true,
+  },
+  {
+    name: "기록-회차와 문제",
+    covers: "회차 단위, 문제 수·틀린 수",
+    contents: ["영어 기출 5회차 풀었어. 25문제 중에 6개 틀렸어"],
+    critical: true,
+  },
+  {
+    name: "기록-회독 말함",
+    covers: "회독을 직접 말한 기록",
+    contents: ["보건행정 기본서 2회독 4챕터까지 봤어"],
+    critical: true,
+  },
+  {
+    name: "기록-교재 모호",
+    covers: "같은 과목 교재가 여러 권인데 교재명이 없는 기록",
+    contents: ["국어 7챕터 했어"],
+    critical: true,
+  },
+  {
+    name: "기록-두 과목",
+    covers: "한 글에 보고가 둘",
+    contents: ["오늘 국어 문법 8챕터까지 했고 영어 기출 6회차 했어"],
+    critical: true,
+  },
+  {
+    name: "순공시간",
+    covers: "순공시간만 말함",
+    contents: ["오늘 순공 4시간 했어"],
+    critical: true,
+  },
+  {
+    name: "순공시간-재질문 답",
+    covers: "마지막 코치 메시지가 순공시간을 물은 뒤 '4시간'만 보냄",
+    contents: ["4시간"],
+    asked: "study_time",
+    critical: true,
+  },
+  {
+    name: "순공시간-어제 분 단위",
+    covers: "어제 순공시간, 시간과 분",
+    contents: ["어제는 순공 3시간 20분 했어"],
+    critical: true,
+  },
+  {
+    name: "공부 가능 시간 답",
+    covers: "공부할 수 있는 시간을 물은 뒤 답(순공시간 아님)",
+    contents: ["6시간 정도 할 수 있어"],
+    asked: "time_available",
+  },
+  {
+    name: "잘 맞은 방법",
+    covers: "잘 맞은 공부 방식 말함",
+    contents: ["기출 풀고 바로 백지에 써 보니까 잘 외워졌어"],
+  },
+  {
+    name: "공부법 질문",
+    covers: "과목 공부법 질문",
+    contents: ["공중보건 기출은 어떻게 돌리는 게 좋아?"],
+  },
+  {
+    name: "고민 질문",
+    covers: "점수 하락·불안 질문(mental)",
+    contents: ["모의고사 점수가 계속 떨어져서 너무 불안해"],
+  },
+  {
+    name: "사용법",
+    covers: "앱 사용법 질문",
+    contents: ["공부한 건 여기에 어떻게 남겨?"],
+  },
+  {
+    name: "교재 추가-일부",
+    covers: "정보 일부만 말한 교재 추가",
+    contents: ["보건행정 기출 문제집 추가하고 싶어"],
+  },
+  {
+    name: "교재 추가-초안 답",
+    covers: "받아 둔 초안(단위·총량 빠짐)에 답함",
+    contents: ["20회분이고 3회독 할 거야"],
+    pending: {
+      subject: "health_admin",
+      title: "보건행정 기출",
+      unit: null,
+      total_units: null,
+      target_rounds: 1,
+    },
+  },
+  {
+    name: "마무리 말",
+    covers: "공부를 마치는 말",
+    contents: ["오늘은 여기까지 할게. 이제 잘게"],
+  },
+  {
+    name: "일정 조정",
+    covers: "분량을 줄이고 싶다는 말",
+    contents: ["이번 주에 일이 많아서 분량 좀 줄이고 싶어"],
+  },
+  {
+    name: "섞인 글",
+    covers: "기록 + 질문",
+    contents: ["영어 기출 6회차 했어. 근데 독해 시간이 계속 모자란데 어떻게 하지?"],
+    critical: true,
+  },
+  {
+    name: "연달아-고침",
+    covers: "연달아 보낸 두 글, 뒤 글이 앞 글을 고침",
+    contents: ["국어 문법 2챕터 했어", "아 3챕터까지야"],
+    critical: true,
+  },
+  {
+    name: "연달아-기록+시간",
+    covers: "연달아 보낸 두 글, 기록과 순공시간",
+    contents: ["공중보건 인강 20강까지 들었어", "순공은 3시간 반"],
+    critical: true,
+  },
+  {
+    name: "애매한 글",
+    covers: "분류하기 애매한 짧은 말",
+    contents: ["오늘 좀 그러네"],
+  },
+];
+
+// 필드마다 하나의 문자열로 만든다. 같으면 같은 결과로 본다
+const FIELD_LABELS = [
+  "의도",
+  "과목",
+  "교재",
+  "분량",
+  "순공시간",
+  "잘 맞은 방법",
+  "교재 추가 초안",
+  "참고 지식",
+  "마무리",
+] as const;
+type FieldLabel = typeof FIELD_LABELS[number];
+type Fields = Record<FieldLabel, string>;
+
+const orDash = (v: string | number | null): string => v === null ? "-" : String(v);
+
+// 비교할 필드를 뽑는다. 순서가 바뀐 것만으로 다르다고 하지 않도록 정렬한다
+function toFields(a: Analysis): Fields {
+  const bookIds = [...new Set(a.entries.map((e) => orDash(e.book_id)))].sort();
+  const entries = a.entries
+    .map((e) =>
+      [
+        e.subject,
+        e.round,
+        e.start_unit,
+        e.end_unit,
+        e.questions_solved,
+        e.questions_wrong,
+      ].map(orDash).join("/")
+    )
+    .sort();
+  const time = a.studyTime
+    ? `${a.studyTime.minutes}분 add=${a.studyTime.add} ${a.studyTime.day}`
+    : a.studyTimeInvalid
+    ? "범위 밖"
+    : "없음";
+  const b = a.book;
+  return {
+    "의도": a.intent,
+    "과목": orDash(a.subject),
+    "교재": bookIds.join(",") || "없음",
+    "분량": entries.join(" | ") || "없음",
+    "순공시간": time,
+    "잘 맞은 방법": a.studyTip ? "있음" : "없음",
+    "교재 추가 초안": b
+      ? [b.subject, b.title, b.unit, b.total_units, b.target_rounds].map(orDash).join("/")
+      : "없음",
+    "참고 지식": a.knowledge.join(",") || "없음",
+    "마무리": String(a.wrapUp),
+  };
+}
+
+// 값이 다른 필드 이름
+function diffLabels(a: Fields, b: Fields): FieldLabel[] {
+  return FIELD_LABELS.filter((label) => a[label] !== b[label]);
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((x, y) => x - y);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+const seconds = (ms: number | null): string => ms === null ? "-" : (ms / 1000).toFixed(2);
+const tokens = (n: number | null): string => n === null ? "-" : String(Math.round(n));
+
+interface Run {
+  sample: string;
+  effort: Effort;
+  // 0부터
+  rep: number;
+  ms: number;
+  ok: boolean;
+  error: string | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  fields: Fields | null;
+  // 모델 원문 JSON. --out으로 저장할 때만 쓴다
+  raw: string | null;
+  // 400으로 거절당했다. 모델이 이 effort를 받지 않는 것으로 보고 나머지 호출을 건너뛴다
+  rejected: boolean;
+  // 앞서 거절당해 호출하지 않았다
+  skipped: boolean;
+}
+
+// 오류 문구에 키가 섞여 나가지 않게 가린다
+function errorText(e: unknown): string {
+  const message = e instanceof Error ? e.message : String(e);
+  return message.replace(/sk-[\w*.-]+/g, "sk-***").slice(0, 160);
+}
+
+async function callOnce(client: OpenAI, sample: Sample, effort: Effort, rep: number): Promise<Run> {
+  const base = {
+    sample: sample.name,
+    effort,
+    rep,
+    outputTokens: null,
+    reasoningTokens: null,
+    fields: null,
+    raw: null,
+    rejected: false,
+    skipped: false,
+  };
+  const start = performance.now();
+  try {
+    const response = await client.responses.create({
+      model: MODEL,
+      reasoning: { effort },
+      max_output_tokens: MAX_OUTPUT_TOKENS,
+      instructions: analysisInstructions(
+        BOOKS,
+        TODAY,
+        sample.pending ?? null,
+        sample.asked ?? null,
+        sample.contents.length > 1,
+      ),
+      input: bundleInput(sample.contents),
+      text: {
+        format: {
+          type: "json_schema",
+          name: "chat_analysis",
+          strict: true,
+          schema: ANALYSIS_SCHEMA,
+        },
+      },
+    }, REQUEST_OPTIONS);
+    const ms = performance.now() - start;
+    const usage = {
+      outputTokens: response.usage?.output_tokens ?? null,
+      reasoningTokens: response.usage?.output_tokens_details?.reasoning_tokens ?? null,
+    };
+    if (response.status !== "completed") {
+      return { ...base, ...usage, ms, ok: false, error: `analyze_${response.status ?? "unknown"}` };
+    }
+    const raw = response.output_text;
+    const analysis = parseAnalysis(JSON.parse(raw), BOOKS);
+    return { ...base, ...usage, ms, ok: true, error: null, fields: toFields(analysis), raw };
+  } catch (e) {
+    const rejected = e instanceof OpenAI.APIError && e.status === 400;
+    return { ...base, ms: performance.now() - start, ok: false, error: errorText(e), rejected };
+  }
+}
+
+function readApiKey(): string {
+  const envPath = fileURLToPath(new URL("../supabase/functions/.env", import.meta.url));
+  let fileText = "";
+  try {
+    fileText = readFileSync(envPath, "utf8");
+  } catch {
+    // 파일이 없으면 환경 변수를 본다
+  }
+  const match = fileText.match(/^\s*OPENAI_API_KEY\s*=\s*(.*?)\s*$/m);
+  const fromFile = match?.[1].replace(/^(["'])(.*)\1$/, "$2");
+  const key = fromFile || process.env.OPENAI_API_KEY;
+  if (!key) {
+    console.error("OPENAI_API_KEY를 찾지 못했어요. supabase/functions/.env에 넣어 주세요.");
+    process.exit(1);
+  }
+  return key;
+}
+
+function parseOptions(): { efforts: Effort[]; repeat: number; out: string | null } {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: process.argv.slice(2),
+      options: {
+        efforts: { type: "string", default: DEFAULT_EFFORTS },
+        repeat: { type: "string", default: String(DEFAULT_REPEAT) },
+        out: { type: "string" },
+        help: { type: "boolean", default: false },
+      },
+      strict: true,
+    }));
+  } catch (e) {
+    console.error(`${errorText(e)}\n${USAGE}`);
+    process.exit(1);
+  }
+  if (values.help) {
+    console.log(`${USAGE}\n  --efforts  비교할 reasoning 수준(쉼표로 구분, 기본 ${DEFAULT_EFFORTS}). ${BASELINE}는 기준이라 항상 넣는다`);
+    console.log(`  --repeat   표본마다 반복 횟수(기본 ${DEFAULT_REPEAT}, 최대 ${MAX_REPEAT})`);
+    console.log("  --out      결과 원문 JSON을 쓸 파일 경로(없으면 파일을 만들지 않는다)");
+    process.exit(0);
+  }
+
+  const names = values.efforts.split(",").map((s) => s.trim()).filter(Boolean);
+  const unknown = names.filter((n) => !(EFFORT_NAMES as readonly string[]).includes(n));
+  if (names.length === 0 || unknown.length > 0) {
+    console.error(`--efforts 값이 올바르지 않아요${unknown.length ? `: ${unknown.join(", ")}` : ""}\n${USAGE}`);
+    process.exit(1);
+  }
+  const repeat = Number(values.repeat);
+  if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_REPEAT) {
+    console.error(`--repeat는 1~${MAX_REPEAT}의 정수예요.\n${USAGE}`);
+    process.exit(1);
+  }
+  const efforts = [...new Set(names)] as Effort[];
+  // 기준이 없으면 다른 값과 견줄 수 없다
+  if (!efforts.includes(BASELINE)) efforts.unshift(BASELINE);
+  return { efforts, repeat, out: values.out ?? null };
+}
+
+// 표 하나. 값이 한글이어도 console.table로 충분하다
+function printSpeedTable(efforts: Effort[], runs: Run[]) {
+  const baseline = median(runs.filter((r) => r.effort === BASELINE && r.ok).map((r) => r.ms));
+  const rows = efforts.map((effort) => {
+    const mine = runs.filter((r) => r.effort === effort);
+    const ok = mine.filter((r) => r.ok);
+    const times = ok.map((r) => r.ms);
+    const med = median(times);
+    return {
+      effort,
+      "호출": mine.length,
+      "실패": mine.length - ok.length,
+      "시간 중앙값(초)": seconds(med),
+      "시간 최대(초)": seconds(times.length ? Math.max(...times) : null),
+      [`${BASELINE} 대비(초)`]: med !== null && baseline !== null ? seconds(med - baseline) : "-",
+      "출력 토큰 중앙값": tokens(median(ok.flatMap((r) => r.outputTokens ?? []))),
+      "생각 토큰 중앙값": tokens(median(ok.flatMap((r) => r.reasoningTokens ?? []))),
+    };
+  });
+  console.log("\n## 속도 (성공한 호출만, 시간은 응답까지 걸린 시간)");
+  console.table(rows);
+}
+
+function printFailures(runs: Run[]) {
+  const failed = runs.filter((r) => !r.ok);
+  if (failed.length === 0) return;
+  console.log("\n## 실패 목록");
+  for (const r of failed.filter((x) => !x.skipped)) {
+    console.log(`- ${r.effort} / ${r.sample} / ${r.rep + 1}번째: ${r.error}`);
+  }
+  // 거절당한 effort는 나머지 호출을 건너뛰어 실패로 센다. 목록은 한 줄로 줄인다
+  for (const effort of new Set(failed.filter((x) => x.skipped).map((x) => x.effort))) {
+    const count = failed.filter((x) => x.skipped && x.effort === effort).length;
+    console.log(`- ${effort}: 모델이 받지 않아 나머지 ${count}번은 호출하지 않고 실패로 셈`);
+  }
+}
+
+interface PairResult {
+  label: string;
+  sample: Sample;
+  rep: number;
+  labels: FieldLabel[];
+  detail: string;
+}
+
+// a와 b를 견줘 다르면 PairResult
+function comparePair(sample: Sample, rep: number, a: Fields, b: Fields): PairResult | null {
+  const labels = diffLabels(a, b);
+  if (labels.length === 0) return null;
+  const detail = labels.map((l) => `${l}: ${a[l]} -> ${b[l]}`).join("; ");
+  return { label: sample.name, sample, rep, labels, detail };
+}
+
+// 기준 effort 첫 결과와의 차이, 같은 effort 안 반복끼리의 차이를 센다
+function printDifferences(efforts: Effort[], runs: Run[], repeat: number) {
+  const find = (sample: string, effort: Effort, rep: number) =>
+    runs.find((r) => r.sample === sample && r.effort === effort && r.rep === rep && r.ok)?.fields ?? null;
+
+  interface Row {
+    "비교": string;
+    "쌍": number;
+    "달라진 쌍": number;
+    "필드 차이": number;
+    "학습기록·순공시간 달라진 쌍": number;
+  }
+  const rows: Row[] = [];
+  const details: { title: string; results: PairResult[] }[] = [];
+
+  function collect(title: string, reps: number[], reference: (sample: string) => Fields | null, effort: Effort) {
+    let pairs = 0;
+    const results: PairResult[] = [];
+    for (const sample of SAMPLES) {
+      const ref = reference(sample.name);
+      if (!ref) continue;
+      for (const rep of reps) {
+        const mine = find(sample.name, effort, rep);
+        if (!mine) continue;
+        pairs++;
+        const result = comparePair(sample, rep, ref, mine);
+        if (result) results.push(result);
+      }
+    }
+    rows.push({
+      "비교": title,
+      "쌍": pairs,
+      "달라진 쌍": results.length,
+      "필드 차이": results.reduce((sum, r) => sum + r.labels.length, 0),
+      "학습기록·순공시간 달라진 쌍": results.filter((r) => r.sample.critical).length,
+    });
+    details.push({ title, results });
+  }
+
+  const allReps = Array.from({ length: repeat }, (_, i) => i);
+  const laterReps = allReps.slice(1);
+  const lowFirst = (sample: string) => find(sample, BASELINE, 0);
+  for (const effort of efforts) {
+    if (effort === BASELINE) {
+      collect(`${effort} 반복끼리 (흔들림 기준선)`, laterReps, lowFirst, effort);
+    } else {
+      collect(`${effort} vs ${BASELINE} 첫 결과`, allReps, lowFirst, effort);
+      collect(`${effort} 반복끼리`, laterReps, (sample) => find(sample, effort, 0), effort);
+    }
+  }
+
+  console.log(`\n## 결과 차이 (비교 필드: ${FIELD_LABELS.join(", ")})`);
+  if (repeat === 1) console.log("반복이 1번이라 반복끼리 비교는 쌍이 없어요.");
+  console.table(rows);
+  for (const { title, results } of details) {
+    if (results.length === 0) continue;
+    console.log(`\n### ${title}: 달라진 경우`);
+    for (const r of results) {
+      console.log(`- ${r.label} (${r.rep + 1}번째)${r.sample.critical ? " [핵심]" : ""}: ${r.detail}`);
+    }
+  }
+}
+
+const options = parseOptions();
+const client = new OpenAI({ apiKey: readApiKey() });
+const total = SAMPLES.length * options.efforts.length * options.repeat;
+console.log(
+  `모델 ${MODEL}, effort ${options.efforts.join(", ")}, 표본 ${SAMPLES.length}개 x ${options.repeat}번 = 호출 ${total}번`,
+);
+
+// 시간대 차이가 한 effort에 몰리지 않게 반복 > 표본 > effort 순으로 하나씩 부른다
+const runs: Run[] = [];
+const rejectedEfforts = new Set<Effort>();
+for (let rep = 0; rep < options.repeat; rep++) {
+  for (const sample of SAMPLES) {
+    for (const effort of options.efforts) {
+      let run: Run;
+      if (rejectedEfforts.has(effort)) {
+        run = {
+          sample: sample.name,
+          effort,
+          rep,
+          ms: 0,
+          ok: false,
+          error: "effort_rejected",
+          outputTokens: null,
+          reasoningTokens: null,
+          fields: null,
+          raw: null,
+          rejected: false,
+          skipped: true,
+        };
+      } else {
+        run = await callOnce(client, sample, effort, rep);
+        if (run.rejected) rejectedEfforts.add(effort);
+      }
+      runs.push(run);
+      // 터미널이 아니면(로그로 모을 때) 한 바퀴마다 한 줄만 남긴다
+      if (process.stderr.isTTY) process.stderr.write(`\r진행 ${runs.length}/${total}`);
+    }
+  }
+  if (!process.stderr.isTTY) console.error(`진행 ${runs.length}/${total}`);
+}
+if (process.stderr.isTTY) process.stderr.write("\n");
+
+printSpeedTable(options.efforts, runs);
+printFailures(runs);
+printDifferences(options.efforts, runs, options.repeat);
+
+if (options.out) {
+  const payload = {
+    model: MODEL,
+    today: TODAY,
+    efforts: options.efforts,
+    repeat: options.repeat,
+    samples: SAMPLES,
+    runs,
+  };
+  writeFileSync(options.out, JSON.stringify(payload, null, 2), "utf8");
+  console.log(`\n결과 원문을 ${options.out}에 썼어요.`);
+}

@@ -131,6 +131,10 @@ npx supabase db query --linked -f <저장소 밖 경로>/study-mock.sql      # �
 - SQL을 넣은 뒤에는 계획이 비어 있다. 공부 설정에서 시험일을 저장하면(또는 교재를 바꾸면) `plan-generator`가 다시 나눈다.
 - `<USER_ID>`는 대시보드 Authentication → Users에서 확인한다.
 
+### 분석 GPT 생각 수준 비교
+
+`Backend/`에서 `npm run analyze:compare -- --efforts low,minimal,none --repeat 3`을 실행하면 합성 문장으로 chat 분석 호출의 속도와 결과 차이를 effort별로 비교한다. 실제 OpenAI를 부르므로 비용이 들고, 키는 `supabase/functions/.env`의 `OPENAI_API_KEY`를 읽는다(`--out 결과.json`을 주면 원문을 파일로 저장한다).
+
 ## 4. 자주 나는 문제
 
 | 증상 | 해결 |

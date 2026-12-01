@@ -23,6 +23,9 @@ import { withIdleDeadline } from "./stream.ts";
 
 const ANALYZE_MAX_OUTPUT_TOKENS = 1500;
 const REPLY_MAX_OUTPUT_TOKENS = 2000;
+// 분석 호출의 생각 수준. 분석 시간은 생각 토큰을 따라가므로 Task 10a의 비교 결과
+// (`npm run analyze:compare`)로 정한다. 답변 호출은 "low"로 따로 둔다
+const ANALYZE_REASONING_EFFORT = "low";
 // SDK 기본 재시도(2번)를 끈다. 실패하면 analysis_failed나 대체 답변으로 끝낸다.
 // timeout(ms)은 함수가 끝나기 전에 대체 답변을 저장할 시간을 남기려고 둔다
 const ANALYZE_REQUEST_OPTIONS = { maxRetries: 0, timeout: 20_000 };
@@ -56,7 +59,7 @@ export async function analyzeMessage(
 ): Promise<Analysis> {
   const response = await openai.responses.create({
     model: MODEL,
-    reasoning: { effort: "low" },
+    reasoning: { effort: ANALYZE_REASONING_EFFORT },
     max_output_tokens: ANALYZE_MAX_OUTPUT_TOKENS,
     instructions: analysisInstructions(
       books,
