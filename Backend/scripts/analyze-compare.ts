@@ -3,7 +3,7 @@
 // 가짜 교재와 합성 문장만 쓴다. 실제 OpenAI를 부르므로 비용이 든다(기본값: effort 3개 x 표본 24개 x 3번).
 //
 // 사용: npm run analyze:compare -- [--efforts low,minimal,none] [--repeat 3] [--out 결과.json]
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import OpenAI from "openai";
@@ -180,6 +180,8 @@ const SAMPLES: Sample[] = [
     covers: "공부할 수 있는 시간을 물은 뒤 답(순공시간 아님)",
     contents: ["6시간 정도 할 수 있어"],
     asked: "time_available",
+    // 틀리면 순공시간이 잘못 저장된다
+    critical: true,
   },
   {
     name: "잘 맞은 방법",
@@ -253,20 +255,15 @@ const SAMPLES: Sample[] = [
   },
 ];
 
-// 필드마다 하나의 문자열로 만든다. 같으면 같은 결과로 본다
-const FIELD_LABELS = [
-  "의도",
-  "과목",
-  "교재",
-  "분량",
-  "순공시간",
-  "잘 맞은 방법",
-  "교재 추가 초안",
-  "참고 지식",
-  "마무리",
-] as const;
+// 핵심 필드: 저장되는 값이라 결과가 다르면 곤란하다. 채택 기준 (b)의 "핵심 차이 0건"은 핵심 표본 x 핵심 필드만 센다
+const CORE_LABELS = ["의도", "과목", "교재", "분량", "순공시간"] as const;
+// 보조 필드: 답변 문구나 칩에 영향을 주지만 값이 저장되지는 않는다(교재 추가 초안의 제목은 자유 문장이라 뺀다)
+const AUX_LABELS = ["잘 맞은 방법", "교재 추가 초안", "참고 지식", "마무리"] as const;
+const FIELD_LABELS = [...CORE_LABELS, ...AUX_LABELS] as const;
 type FieldLabel = typeof FIELD_LABELS[number];
 type Fields = Record<FieldLabel, string>;
+
+const isCoreLabel = (label: FieldLabel): boolean => (CORE_LABELS as readonly string[]).includes(label);
 
 const orDash = (v: string | number | null): string => v === null ? "-" : String(v);
 
@@ -299,16 +296,11 @@ function toFields(a: Analysis): Fields {
     "순공시간": time,
     "잘 맞은 방법": a.studyTip ? "있음" : "없음",
     "교재 추가 초안": b
-      ? [b.subject, b.title, b.unit, b.total_units, b.target_rounds].map(orDash).join("/")
+      ? [b.subject, b.unit, b.total_units, b.target_rounds].map(orDash).join("/")
       : "없음",
     "참고 지식": a.knowledge.join(",") || "없음",
     "마무리": String(a.wrapUp),
   };
-}
-
-// 값이 다른 필드 이름
-function diffLabels(a: Fields, b: Fields): FieldLabel[] {
-  return FIELD_LABELS.filter((label) => a[label] !== b[label]);
 }
 
 function median(values: number[]): number | null {
@@ -393,7 +385,8 @@ async function callOnce(client: OpenAI, sample: Sample, effort: Effort, rep: num
     const analysis = parseAnalysis(JSON.parse(raw), BOOKS);
     return { ...base, ...usage, ms, ok: true, error: null, fields: toFields(analysis), raw };
   } catch (e) {
-    const rejected = e instanceof OpenAI.APIError && e.status === 400;
+    // effort 값을 받지 않는다는 400만 effort 전체를 건너뛰는 근거로 본다. 다른 400은 그 호출만 실패다
+    const rejected = e instanceof OpenAI.APIError && e.status === 400 && /reasoning|effort/i.test(e.message);
     return { ...base, ms: performance.now() - start, ok: false, error: errorText(e), rejected };
   }
 }
@@ -436,7 +429,7 @@ function parseOptions(): { efforts: Effort[]; repeat: number; out: string | null
   if (values.help) {
     console.log(`${USAGE}\n  --efforts  비교할 reasoning 수준(쉼표로 구분, 기본 ${DEFAULT_EFFORTS}). ${BASELINE}는 기준이라 항상 넣는다`);
     console.log(`  --repeat   표본마다 반복 횟수(기본 ${DEFAULT_REPEAT}, 최대 ${MAX_REPEAT})`);
-    console.log("  --out      결과 원문 JSON을 쓸 파일 경로(없으면 파일을 만들지 않는다)");
+    console.log("  --out      결과 원문 JSON을 쓸 파일 경로(저장소 밖 권장, 없으면 파일을 만들지 않는다)");
     process.exit(0);
   }
 
@@ -457,7 +450,6 @@ function parseOptions(): { efforts: Effort[]; repeat: number; out: string | null
   return { efforts, repeat, out: values.out ?? null };
 }
 
-// 표 하나. 값이 한글이어도 console.table로 충분하다
 function printSpeedTable(efforts: Effort[], runs: Run[]) {
   const baseline = median(runs.filter((r) => r.effort === BASELINE && r.ok).map((r) => r.ms));
   const rows = efforts.map((effort) => {
@@ -495,97 +487,149 @@ function printFailures(runs: Run[]) {
 }
 
 interface PairResult {
-  label: string;
   sample: Sample;
+  effort: Effort;
   rep: number;
   labels: FieldLabel[];
+  // 핵심 표본에서 핵심 필드가 달라졌다
+  core: boolean;
   detail: string;
 }
 
-// a와 b를 견줘 다르면 PairResult
-function comparePair(sample: Sample, rep: number, a: Fields, b: Fields): PairResult | null {
-  const labels = diffLabels(a, b);
-  if (labels.length === 0) return null;
-  const detail = labels.map((l) => `${l}: ${a[l]} -> ${b[l]}`).join("; ");
-  return { label: sample.name, sample, rep, labels, detail };
+// 필드 묶음 전체를 한 문자열로 만든다. 최빈값을 셀 때 같은 묶음인지 보는 데 쓴다
+const fieldsKey = (f: Fields): string => FIELD_LABELS.map((l) => f[l]).join("\u0001");
+
+// 표본별 low 반복 결과의 최빈값(필드 묶음 단위). 동률이면 먼저 나온(반복 번호가 작은) 것을 쓴다
+function baselineFields(runs: Run[], sample: string): Fields | null {
+  const mine = runs
+    .filter((r) => r.sample === sample && r.effort === BASELINE && r.ok)
+    .sort((a, b) => a.rep - b.rep);
+  const counts = new Map<string, { fields: Fields; count: number }>();
+  for (const r of mine) {
+    if (!r.fields) continue;
+    const key = fieldsKey(r.fields);
+    const entry = counts.get(key);
+    if (entry) entry.count++;
+    else counts.set(key, { fields: r.fields, count: 1 });
+  }
+  let best: { fields: Fields; count: number } | null = null;
+  for (const entry of counts.values()) {
+    if (!best || entry.count > best.count) best = entry;
+  }
+  return best?.fields ?? null;
 }
 
-// 기준 effort 첫 결과와의 차이, 같은 effort 안 반복끼리의 차이를 센다
+// effort의 성공한 호출마다 기준과 견준다. 기준이 없는 표본은 건너뛴다
+function compareEffort(runs: Run[], effort: Effort, baselines: Map<string, Fields>) {
+  let pairs = 0;
+  const results: PairResult[] = [];
+  for (const sample of SAMPLES) {
+    const ref = baselines.get(sample.name);
+    if (!ref) continue;
+    const mine = runs.filter((r) => r.sample === sample.name && r.effort === effort && r.ok);
+    for (const run of mine) {
+      if (!run.fields) continue;
+      pairs++;
+      const fields = run.fields;
+      const labels = FIELD_LABELS.filter((l) => ref[l] !== fields[l]);
+      if (labels.length === 0) continue;
+      results.push({
+        sample,
+        effort,
+        rep: run.rep,
+        labels,
+        core: Boolean(sample.critical) && labels.some(isCoreLabel),
+        detail: labels.map((l) => `${isCoreLabel(l) ? "" : "(보조) "}${l}: ${ref[l]} -> ${fields[l]}`).join("; "),
+      });
+    }
+  }
+  return { pairs, results };
+}
+
+const percent = (n: number, total: number): string => total === 0 ? "-" : `${((n / total) * 100).toFixed(1)}%`;
+
+// 기준은 표본별 low 반복 결과의 최빈값이다. low도 같은 기준과 견줘 그 불일치율을 흔들림 기준선으로 쓴다
 function printDifferences(efforts: Effort[], runs: Run[], repeat: number) {
-  const find = (sample: string, effort: Effort, rep: number) =>
-    runs.find((r) => r.sample === sample && r.effort === effort && r.rep === rep && r.ok)?.fields ?? null;
-
-  interface Row {
-    "비교": string;
-    "쌍": number;
-    "달라진 쌍": number;
-    "필드 차이": number;
-    "학습기록·순공시간 달라진 쌍": number;
+  console.log("\n## 결과 차이");
+  const baselines = new Map<string, Fields>();
+  for (const sample of SAMPLES) {
+    const fields = baselineFields(runs, sample.name);
+    if (fields) baselines.set(sample.name, fields);
   }
-  const rows: Row[] = [];
-  const details: { title: string; results: PairResult[] }[] = [];
+  if (baselines.size === 0) {
+    console.log(`기준 없음: ${BASELINE}의 성공한 결과가 없어 비교하지 못했어요.`);
+    return;
+  }
+  console.log(`기준: 표본별 ${BASELINE} 반복 결과의 최빈값(필드 묶음 단위, 동률이면 먼저 나온 값). 성공한 호출만 견줘요.`);
+  console.log(`핵심 필드: ${CORE_LABELS.join(", ")} / 보조 필드: ${AUX_LABELS.join(", ")}`);
+  if (repeat === 1) console.log(`반복이 1번이라 ${BASELINE}는 늘 기준과 같아 흔들림을 알 수 없어요.`);
 
-  function collect(title: string, reps: number[], reference: (sample: string) => Fields | null, effort: Effort) {
-    let pairs = 0;
-    const results: PairResult[] = [];
-    for (const sample of SAMPLES) {
-      const ref = reference(sample.name);
-      if (!ref) continue;
-      for (const rep of reps) {
-        const mine = find(sample.name, effort, rep);
-        if (!mine) continue;
-        pairs++;
-        const result = comparePair(sample, rep, ref, mine);
-        if (result) results.push(result);
-      }
+  const compared = efforts.map((effort) => ({ effort, ...compareEffort(runs, effort, baselines) }));
+
+  console.log("\n### 달라진 쌍 (핵심 차이 = 핵심 표본 x 핵심 필드)");
+  console.table(compared.map(({ effort, pairs, results }) => ({
+    "비교": effort === BASELINE ? `${effort} vs ${BASELINE} 최빈값 (흔들림 기준선)` : `${effort} vs ${BASELINE} 최빈값`,
+    "쌍": pairs,
+    "달라진 쌍": results.length,
+    "비율": percent(results.length, pairs),
+    "핵심 차이 쌍": results.filter((r) => r.core).length,
+  })));
+
+  console.log("\n### 필드별 차이 건수 (쌍 단위)");
+  console.table(compared.map(({ effort, results }) => {
+    const row: Record<string, string | number> = { effort };
+    for (const label of FIELD_LABELS) {
+      row[isCoreLabel(label) ? label : `(보조) ${label}`] = results.filter((r) => r.labels.includes(label)).length;
     }
-    rows.push({
-      "비교": title,
-      "쌍": pairs,
-      "달라진 쌍": results.length,
-      "필드 차이": results.reduce((sum, r) => sum + r.labels.length, 0),
-      "학습기록·순공시간 달라진 쌍": results.filter((r) => r.sample.critical).length,
-    });
-    details.push({ title, results });
-  }
+    return row;
+  }));
 
-  const allReps = Array.from({ length: repeat }, (_, i) => i);
-  const laterReps = allReps.slice(1);
-  const lowFirst = (sample: string) => find(sample, BASELINE, 0);
-  for (const effort of efforts) {
-    if (effort === BASELINE) {
-      collect(`${effort} 반복끼리 (흔들림 기준선)`, laterReps, lowFirst, effort);
-    } else {
-      collect(`${effort} vs ${BASELINE} 첫 결과`, allReps, lowFirst, effort);
-      collect(`${effort} 반복끼리`, laterReps, (sample) => find(sample, effort, 0), effort);
-    }
-  }
-
-  console.log(`\n## 결과 차이 (비교 필드: ${FIELD_LABELS.join(", ")})`);
-  if (repeat === 1) console.log("반복이 1번이라 반복끼리 비교는 쌍이 없어요.");
-  console.table(rows);
-  for (const { title, results } of details) {
+  for (const { effort, results } of compared) {
     if (results.length === 0) continue;
-    console.log(`\n### ${title}: 달라진 경우`);
+    console.log(`\n### ${effort}: 달라진 경우`);
     for (const r of results) {
-      console.log(`- ${r.label} (${r.rep + 1}번째)${r.sample.critical ? " [핵심]" : ""}: ${r.detail}`);
+      console.log(`- ${r.sample.name} (${r.rep + 1}번째)${r.core ? " [핵심]" : ""}: ${r.detail}`);
     }
+  }
+}
+
+// 결과 원문을 파일로 쓴다. 실패해도 표는 화면에 나오게 오류만 알린다
+function writeOut(path: string | null, efforts: Effort[], repeat: number, runs: Run[]) {
+  if (!path) return;
+  const payload = { model: MODEL, today: TODAY, efforts, repeat, samples: SAMPLES, runs };
+  try {
+    writeFileSync(path, JSON.stringify(payload, null, 2), "utf8");
+    console.log(`결과 원문을 ${path}에 썼어요.`);
+  } catch (e) {
+    console.error(`--out 파일을 쓰지 못했어요: ${errorText(e)}`);
+  }
+}
+
+// 시작하기 전에 --out 경로에 쓸 수 있는지 본다. 긴 호출이 끝난 뒤에 실패하지 않게 한다(파일은 없으면 만들고, 있으면 그대로 둔다)
+function assertWritable(path: string) {
+  try {
+    closeSync(openSync(path, "a"));
+  } catch (e) {
+    console.error(`--out 경로에 쓸 수 없어요: ${errorText(e)}`);
+    process.exit(1);
   }
 }
 
 const options = parseOptions();
+if (options.out) assertWritable(options.out);
 const client = new OpenAI({ apiKey: readApiKey() });
 const total = SAMPLES.length * options.efforts.length * options.repeat;
 console.log(
   `모델 ${MODEL}, effort ${options.efforts.join(", ")}, 표본 ${SAMPLES.length}개 x ${options.repeat}번 = 호출 ${total}번`,
 );
 
-// 시간대 차이가 한 effort에 몰리지 않게 반복 > 표본 > effort 순으로 하나씩 부른다
+// 하나씩 순차로 부른다. effort 순서는 (반복 + 표본 번호)만큼 돌려, 한 effort가 늘 먼저 불리지 않게 한다
 const runs: Run[] = [];
 const rejectedEfforts = new Set<Effort>();
 for (let rep = 0; rep < options.repeat; rep++) {
-  for (const sample of SAMPLES) {
-    for (const effort of options.efforts) {
+  for (const [sampleIndex, sample] of SAMPLES.entries()) {
+    for (let k = 0; k < options.efforts.length; k++) {
+      const effort = options.efforts[(k + rep + sampleIndex) % options.efforts.length];
       let run: Run;
       if (rejectedEfforts.has(effort)) {
         run = {
@@ -604,7 +648,16 @@ for (let rep = 0; rep < options.repeat; rep++) {
         };
       } else {
         run = await callOnce(client, sample, effort, rep);
-        if (run.rejected) rejectedEfforts.add(effort);
+        if (run.rejected) {
+          if (effort === BASELINE) {
+            runs.push(run);
+            if (process.stderr.isTTY) process.stderr.write("\n");
+            writeOut(options.out, options.efforts, options.repeat, runs);
+            console.error(`기준 없음: ${BASELINE}를 모델이 받지 않아 비교할 수 없어요. ${run.error}`);
+            process.exit(1);
+          }
+          rejectedEfforts.add(effort);
+        }
       }
       runs.push(run);
       // 터미널이 아니면(로그로 모을 때) 한 바퀴마다 한 줄만 남긴다
@@ -615,19 +668,8 @@ for (let rep = 0; rep < options.repeat; rep++) {
 }
 if (process.stderr.isTTY) process.stderr.write("\n");
 
+// 원문은 표보다 먼저 쓴다. 표 출력에서 문제가 나도 호출 결과는 남는다
+writeOut(options.out, options.efforts, options.repeat, runs);
 printSpeedTable(options.efforts, runs);
 printFailures(runs);
 printDifferences(options.efforts, runs, options.repeat);
-
-if (options.out) {
-  const payload = {
-    model: MODEL,
-    today: TODAY,
-    efforts: options.efforts,
-    repeat: options.repeat,
-    samples: SAMPLES,
-    runs,
-  };
-  writeFileSync(options.out, JSON.stringify(payload, null, 2), "utf8");
-  console.log(`\n결과 원문을 ${options.out}에 썼어요.`);
-}
