@@ -26,6 +26,9 @@ const REPLY_MAX_OUTPUT_TOKENS = 2000;
 // 분석 호출의 생각 수준. 분석 시간은 생각 토큰을 따라가므로 Task 10a의 비교 결과
 // (`npm run analyze:compare`)로 정한다. 답변 호출은 "low"로 따로 둔다
 const ANALYZE_REASONING_EFFORT = "low";
+// 분석 호출의 모델. 답변은 MODEL 그대로다. 비교 결과(`npm run analyze:compare`, Task 10b)로 정하며
+// 정확도가 MODEL과 같을 때만 더 작은 모델로 바꾼다. 추론 모델이 아니면 reasoning을 빼야 한다
+const ANALYZE_MODEL = MODEL;
 // SDK 기본 재시도(2번)를 끈다. 실패하면 analysis_failed나 대체 답변으로 끝낸다.
 // timeout(ms)은 함수가 끝나기 전에 대체 답변을 저장할 시간을 남기려고 둔다
 const ANALYZE_REQUEST_OPTIONS = { maxRetries: 0, timeout: 20_000 };
@@ -58,7 +61,7 @@ export async function analyzeMessage(
   asked: AskedAbout,
 ): Promise<Analysis> {
   const response = await openai.responses.create({
-    model: MODEL,
+    model: ANALYZE_MODEL,
     reasoning: { effort: ANALYZE_REASONING_EFFORT },
     max_output_tokens: ANALYZE_MAX_OUTPUT_TOKENS,
     instructions: analysisInstructions(

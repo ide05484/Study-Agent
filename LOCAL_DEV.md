@@ -131,9 +131,9 @@ npx supabase db query --linked -f <저장소 밖 경로>/study-mock.sql      # �
 - SQL을 넣은 뒤에는 계획이 비어 있다. 공부 설정에서 시험일을 저장하면(또는 교재를 바꾸면) `plan-generator`가 다시 나눈다.
 - `<USER_ID>`는 대시보드 Authentication → Users에서 확인한다.
 
-### 분석 GPT 생각 수준 비교
+### 분석 GPT 모델·생각 수준 비교
 
-`Backend/`에서 `npm run analyze:compare -- --efforts low,minimal,none --repeat 3`을 실행하면 합성 문장으로 chat 분석 호출의 속도와 결과 차이를 effort별로 비교한다. 실제 OpenAI를 부르므로 비용이 들고, 키는 `supabase/functions/.env`의 `OPENAI_API_KEY`를 읽는다(`--out <저장소 밖 경로>/analyze-compare.json`을 주면 원문을 파일로 저장한다. 저장소 안에 쓰면 커밋될 수 있다).
+`Backend/`에서 `npm run analyze:compare -- --runs gpt-5.6:low,gpt-5.4-mini:low,gpt-4.1-mini:- --repeat 3`을 실행하면 합성 문장으로 chat 분석 호출의 속도와 결과 차이를 `모델:effort`별로 비교한다. 첫 항목이 기준이고, effort `-`는 `reasoning`을 보내지 않는다(추론 모델이 아닌 경우). `--runs`를 생략하면 기본 목록(8개)을 모두 돌린다. 모델이나 effort를 받지 않는다는 거절(400·403·404)을 받은 실행은 나머지 호출을 건너뛴다. 실제 OpenAI를 부르므로 비용이 들고, 키는 `supabase/functions/.env`의 `OPENAI_API_KEY`를 읽는다(`--out <저장소 밖 경로>/analyze-compare.json`을 주면 원문을 파일로 저장한다. 저장소 안에 쓰면 커밋될 수 있다).
 
 ## 4. 자주 나는 문제
 
