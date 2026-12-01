@@ -23,7 +23,7 @@
 | 스트림을 쓰는 경로 | claim 뒤 `buildReply`가 **답변 GPT를 부르게 되는** 경우만. 정해진 문구·칩·하루 상한·밀림·400·401·500·502는 JSON 한 번 |
 | 스트림 끊김 | 서버는 `send` 실패를 삼키고 GPT 수신·저장을 끝까지 한다(`forwardDeltas`). 화면은 글을 되돌리지 않고 그날 채팅을 다시 불러온다. 스트림 시작 전 실패는 지금처럼 글을 되돌린다 |
 | 화면의 스트림 호출 | `supabase.functions.invoke`는 스트림을 못 받으므로 함수 URL에 `fetch`(Authorization: 세션 access token, `apikey` 헤더). 401은 로그아웃, 400은 `InvalidContentError`, 응답이 `application/json`이면 지금 처리 그대로 |
-| 대기 말풍선과 스트림 | 말풍선은 지금처럼 `PENDING_REPLY_ID` 하나. 요청별로 받은 글을 따로 쌓고(`seq → text`), 말풍선에는 **가장 최근에 글을 보낸 스트림**의 글을 보인다. `done`을 받은 요청의 글은 지운다 |
+| 대기 말풍선과 스트림 | 말풍선은 지금처럼 `PENDING_REPLY_ID` 하나. 요청별로 받은 글을 따로 쌓고(`seq → text`), 말풍선에는 **가장 최근에 글을 보낸 스트림**의 글을 보인다(→ Ruling 8과 최종 리뷰로 '진행 중인 가장 큰 seq'의 글, 그 seq에 아직 글이 없으면 `답변을 쓰고 있어요…`로 바꿈). `done`을 받은 요청의 글은 지운다 |
 | Vitest | `vitest`를 Frontend devDependency로 추가(Vite 8과 맞는 버전을 확인해서 고른다), `npm test` = `vitest run`. 컴포넌트·DOM 테스트 없이 `libs/**/*.test.ts` 순수 함수만 |
 | 대시보드 계산 위치 | `libs/dashboard.ts`로 `buildHeat`·`heatDay`·`countStreak`·`buildWeekly`·`buildSubjects`와 새 `heatDayLabel`을 옮긴다. 타입(`HeatDay` 등)도 함께 옮기고 `hooks/useDashboard.ts`는 조회와 조립만 한다 |
 | 잔디 칸 선택 | 선택한 날짜는 `StudyHeatmap` 안의 상태. 칸은 `button`(`aria-pressed`), 선택한 칸은 `outline`(`accent`), 표시 줄은 칸 설명(`heatDayLabel`)을 그대로 보인다. `future` 칸은 버튼이 아니다 |
@@ -32,7 +32,7 @@
 ## Global Constraints
 
 - 문구는 한국어 해요체([coach-tone](../../coach/coach-tone.md)). 로그·코드 주석도 한국어.
-- 메시지당 GPT 호출은 분석 1번 + 답변 1번까지, `reasoning: low`, 출력 상한(분석 1500·답변 2000), 재시도 없음, 답변 timeout 30초를 유지한다. 모델은 `gpt-5.6` 하나(분석 건너뛰기·작은 모델은 하지 않는다). **예외(2026-12-01 사용자 결정): 분석 호출의 `reasoning`만 Task 10a의 비교 결과로 낮출 수 있다.** 답변은 `low` 유지. **예외 2(2026-12-01 사용자 결정, Task 10a에서 `low` 유지가 나온 뒤): 분석 호출만 Task 10b 비교로 다른 모델을 쓸 수 있다.** 답변 모델은 `gpt-5.6` 유지.
+- 메시지당 GPT 호출은 분석 1번 + 답변 1번까지, `reasoning: low`, 출력 상한(분석 1500·답변 2000), 재시도 없음, 답변 timeout 30초(스트리밍은 응답 헤더까지 30초 + 조각 사이 15초 유휴 마감, 전체 상한 없음(Task 9 결정))를 유지한다. 모델은 `gpt-5.6` 하나(분석 건너뛰기·작은 모델은 하지 않는다). **예외(2026-12-01 사용자 결정): 분석 호출의 `reasoning`만 Task 10a의 비교 결과로 낮출 수 있다.** 답변은 `low` 유지. **예외 2(2026-12-01 사용자 결정, Task 10a에서 `low` 유지가 나온 뒤): 분석 호출만 Task 10b 비교로 다른 모델을 쓸 수 있다.** 답변 모델은 `gpt-5.6` 유지.
 - 스트리밍은 claim과 저장이 끝난 **뒤** 답변 GPT를 부를 때 시작한다. 저장 순서(학습 기록 → 순공시간 → 잘 맞은 방법)와 밀림 판단은 바뀌지 않는다. 마무리 질문·잘 맞은 방법 문장은 `done`의 코치 메시지에 붙는다.
 - 정해진 문구·칩·밀림 응답의 모양(JSON 한 번)과 마이그레이션은 바뀌지 않는다. 이미 배포된 마이그레이션은 고치지 않는다.
 - 로그(`console.log/error`)에 사용자 글·답변 원문을 남기지 않는다.
@@ -204,14 +204,14 @@
 **Interfaces:**
 - Produces(`libs/chatStream.ts`, 순수):
   - `parseStreamChunk(buffer: string, chunk: string): { events: StreamEvent[]; rest: string }` — 줄 단위로 끊어 이벤트로 바꾸고 덜 온 줄은 `rest`로 남긴다. 빈 줄과 깨진 줄은 무시한다
-  - `addDelta(buffers: Map<number, string>, seq: number, text: string): Map<number, string>`와 `visibleStreamText(buffers: Map<number, string>): string` — `seq`별로 글을 쌓고, 보일 글은 **가장 최근에 글을 받은 seq의 글**
+  - `addDelta(buffers: Map<number, string>, seq: number, text: string): Map<number, string>`와 `visibleStreamText(buffers: Map<number, string>): string` — `seq`별로 글을 쌓고, 보일 글은 **가장 최근에 글을 받은 seq의 글**(→ Ruling 8과 최종 리뷰로 '진행 중인 가장 큰 seq'로 바꿈: `visibleStreamText(buffers, live: Iterable<number>)`)
 - Produces(`api/chat.ts`): `sendChatMessage(content, onDelta?: (text: string) => void): Promise<ChatResponse>` — 응답이 `application/x-ndjson`이면 스트림으로 읽어 `onDelta`를 부르고 `done`의 `response`를 돌려준다. `application/json`이면 지금 처리 그대로. 스트림이 `done` 없이 끊기면 `StreamInterruptedError`를 던진다. `sendChatChoice`는 바뀌지 않는다
 - Produces(`hooks/useChat.ts`): 대기 말풍선(`PENDING_REPLY_ID`)의 글이 `visibleStreamText`로 갱신된다. `ChatState`는 그대로
 
-- [ ] **Step 1: 테스트** — `chatStream.test.ts`: ① 한 청크에 여러 줄·줄 중간에서 잘린 청크 두 개가 이벤트를 올바르게 만든다(`rest` 이어 붙이기) ② 깨진 줄은 건너뛴다 ③ `addDelta`가 seq별로 따로 쌓는다 ④ `visibleStreamText`는 가장 최근에 글을 받은 seq의 글을 돌려주고, 글이 없으면 빈 글 ⑤ 한 seq가 끝나(맵에서 지워짐) 다른 seq가 남으면 남은 글을 보인다.
+- [ ] **Step 1: 테스트** — `chatStream.test.ts`: ① 한 청크에 여러 줄·줄 중간에서 잘린 청크 두 개가 이벤트를 올바르게 만든다(`rest` 이어 붙이기) ② 깨진 줄은 건너뛴다 ③ `addDelta`가 seq별로 따로 쌓는다 ④ `visibleStreamText`는 가장 최근에 글을 받은 seq의 글을 돌려주고(→ Ruling 8과 최종 리뷰로 '진행 중인 가장 큰 seq'로 바꿈), 글이 없으면 빈 글 ⑤ 한 seq가 끝나(맵에서 지워짐) 다른 seq가 남으면 남은 글을 보인다.
 - [ ] **Step 2: 실패 확인** → 구현.
 - [ ] **Step 3: `api/chat.ts`** — 글 보내기를 `fetch`로 바꾼다(설계 "화면의 스트림 호출"). 401은 `signOut` 후 오류, 400은 `InvalidContentError`, 그 밖 오류는 지금과 같은 오류. `emitPlanChanged`는 `done`을 받은 뒤 부른다.
-- [ ] **Step 4: `useChat`** — `deliver`에 `onDelta`를 연결한다. 글 조각이 오면 대기 말풍선 글을 `visibleStreamText`로 바꾸고(처음엔 "답변을 쓰고 있어요…"), `done`이 오면 지금처럼 `settle`로 저장된 메시지로 교체하며 그 요청의 버퍼를 지운다. `StreamInterruptedError`면 **글을 입력창에 되돌리지 않고** 그날 채팅을 다시 불러와(`fetchChatMessages`) 목록을 바꾼다. 다시 불러와도 코치 답이 없으면 대기 말풍선을 지우고 "답변을 불러오지 못했어요. 잠시 후 채팅을 다시 열어 주세요." 안내(`error`)를 보인다(문구는 코치 톤에 맞게 다듬는다). 스트림 시작 전 실패는 지금처럼 말풍선을 지우고 글을 되돌린다.
+- [ ] **Step 4: `useChat`** — `deliver`에 `onDelta`를 연결한다. 글 조각이 오면 대기 말풍선 글을 `visibleStreamText`로 바꾸고(처음엔 "답변을 쓰고 있어요…"), `done`이 오면 지금처럼 `settle`로 저장된 메시지로 교체하며 그 요청의 버퍼를 지운다. `StreamInterruptedError`면 **글을 입력창에 되돌리지 않고** 그날 채팅을 다시 불러와(`fetchChatMessages`) 목록을 바꾼다(→ 최종 리뷰: 답이 없으면 약 4초 뒤 한 번 더 불러오고, 기다리는 사이 바뀐 목록은 덮지 않고 합친다). 다시 불러와도 코치 답이 없으면 대기 말풍선을 지우고 "답변을 불러오지 못했어요. 잠시 후 채팅을 다시 열어 주세요." 안내(`error`)를 보인다(문구는 코치 톤에 맞게 다듬는다). 스트림 시작 전 실패는 지금처럼 말풍선을 지우고 글을 되돌린다.
 - [ ] **Step 5: 확인** — `npm test`, `npm run build`, `npm run lint`, `npm run format:check`.
 - [ ] **Step 6: 커밋** — `feat: 채팅 답변을 쓰는 대로 화면에 보이기`
 
