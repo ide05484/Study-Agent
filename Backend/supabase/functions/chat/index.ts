@@ -463,12 +463,14 @@ function replyStream(p: {
             return;
           }
           p.timer.mark("store");
+          // 응답은 시간 로그 전에 만든다. 여기서 던지면 바깥 catch가 시간 로그를 한 번 남기고
+          // 오류로 닫는다(done도 close도 없이 스트림이 남지 않게)
+          const response = chatResult([p.user, assistant], {
+            logged: p.logged,
+          });
           logTiming(p.timer, "reply", firstDelta);
           try {
-            send({
-              type: "done",
-              response: chatResult([p.user, assistant], { logged: p.logged }),
-            });
+            send({ type: "done", response });
             controller.close();
           } catch {
             // 화면이 이미 끊겼다. 저장은 끝났으므로 더 할 일이 없다

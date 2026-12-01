@@ -81,7 +81,7 @@ async function readStreamOrEmit(res: Response, onDelta?: (text: string) => void)
 }
 
 // 스트림을 줄 단위로 읽어 delta는 흘려보내고 done의 응답을 돌려준다.
-// done 없이 끝나거나 읽다가 끊기면 StreamInterruptedError다(서버는 화면이 끊겨도 답변을 저장하므로 화면은 다시 불러온다)
+// done 없이 끝나거나 done 전에 읽다가 끊기면 StreamInterruptedError다(서버는 화면이 끊겨도 답변을 저장하므로 화면은 다시 불러온다)
 async function readChatStream(res: Response, onDelta?: (text: string) => void): Promise<ChatResponse> {
   if (!res.body) throw new StreamInterruptedError()
   const reader = res.body.getReader()
@@ -108,9 +108,10 @@ async function readChatStream(res: Response, onDelta?: (text: string) => void): 
     // 마지막 줄의 줄바꿈이 없을 수도 있으므로 남은 버퍼를 한 줄로 더 읽는다
     handle(parseStreamChunk(buffer, '\n').events)
   } catch {
-    // 로그는 훅이 '채팅 전송 실패'로 남기므로 여기서는 남기지 않는다
+    // 로그는 훅이 '채팅 전송 실패'로 남기므로 여기서는 남기지 않는다.
+    // done을 이미 받았으면 저장이 끝난 것이니 그 응답을 쓴다(아래에서 돌려준다)
     failed = true
-    throw new StreamInterruptedError()
+    if (!result) throw new StreamInterruptedError()
   } finally {
     // 읽다가 실패했거나 done을 받지 못했으면 연결을 닫는다. 이미 닫혔거나 오류 난 스트림의 취소 실패는 무시한다
     if (failed || !result) void reader.cancel().catch(() => {})

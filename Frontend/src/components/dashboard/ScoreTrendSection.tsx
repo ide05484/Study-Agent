@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { useScoreTrend } from '../../hooks/useScoreTrend.ts'
+import type { ScoreTrendState } from '../../hooks/useScoreTrend.ts'
 import type { Subject } from '../../interfaces/subject.ts'
 import { defaultTrendSubject } from '../../libs/dashboard.ts'
 import { SUBJECT_LABELS, SUBJECTS } from '../../libs/subjects.ts'
@@ -10,9 +10,14 @@ import Notice from '../ui/Notice.tsx'
 
 const SUBJECT_OPTIONS: ChipOption<Subject>[] = SUBJECTS.map((s) => ({ value: s, label: SUBJECT_LABELS[s] }))
 
+interface ScoreTrendSectionProps {
+  // 대시보드가 다른 영역과 함께 바로 불러온 점수(useScoreTrend)
+  trend: ScoreTrendState
+}
+
 // 대시보드의 모의고사 점수 추이. 과목 칩으로 한 과목씩 꺾은선을 보여 준다
-export default function ScoreTrendSection() {
-  const { exams, loading, error } = useScoreTrend()
+export default function ScoreTrendSection({ trend }: ScoreTrendSectionProps) {
+  const { exams, loading, error } = trend
   const [picked, setPicked] = useState<Subject | null>(null)
 
   if (loading) return <Notice>불러오는 중…</Notice>

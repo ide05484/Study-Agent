@@ -41,18 +41,36 @@ export function addDelta(buffers: Map<number, string>, seq: number, text: string
   return next
 }
 
-// 대기 말풍선에 보일 글: 글이 있는 seq 중 가장 큰 seq의 글. 쌓인 글이 없으면 빈 글
-// 서버는 가장 새 요청에만 답하므로 조각이 오는 순서와 상관없이 새 요청의 글을 보인다(두 답변이 번갈아 와도 튀지 않게)
-export function visibleStreamText(buffers: Map<number, string>): string {
-  let maxSeq = -Infinity
-  let text = ''
-  for (const [seq, value] of buffers) {
-    if (value && seq > maxSeq) {
-      maxSeq = seq
-      text = value
-    }
+// 대기 말풍선에 보일 글: 진행 중인 seq(live) 중 가장 큰 seq의 글. 그 seq에 아직 글이 없거나 진행 중인 요청이 없으면 빈 글
+// 서버는 가장 새 요청에만 답하므로 조각이 오는 순서와 상관없이 새 요청의 글을 보인다(두 답변이 번갈아 와도 튀지 않게).
+// 새 글을 보내면 앞 요청의 글이 새 사용자 말풍선 아래에 보이지 않게 새 요청의 글을 기다린다
+export function visibleStreamText(buffers: Map<number, string>, live: Iterable<number>): string {
+  let maxSeq: number | null = null
+  for (const seq of live) {
+    if (maxSeq === null || seq > maxSeq) maxSeq = seq
   }
-  return text
+  return maxSeq === null ? '' : (buffers.get(maxSeq) ?? '')
+}
+
+// 저장 전 임시 말풍선 id의 접두사. 사용자 글은 pending-<요청 순번>, 답변 대기 말풍선은 pending-reply다
+const PENDING_PREFIX = 'pending-'
+
+export function pendingUserId(seq: number): string {
+  return `${PENDING_PREFIX}${seq}`
+}
+
+// 끊김 뒤 다시 불러온 대화(history)를 지금 목록(current)에 합친다.
+// 다시 불러오는 동안 다른 요청의 답(done)이 붙거나 새 글을 보냈을 수 있어 history로 통째로 덮지 않는다.
+// history가 기준이고, history에 없는 current의 메시지 중 저장된 것과 아직 진행 중인 요청의 임시 말풍선(live)만
+// 원래 순서대로 뒤에 둔다(history보다 늦게 생긴 것들이다). 끝난 요청의 임시 말풍선과 대기 말풍선은 버린다
+export function mergeReloaded(
+  history: ChatMessage[],
+  current: ChatMessage[],
+  live: ReadonlySet<string>,
+): ChatMessage[] {
+  const loaded = new Set(history.map((m) => m.id))
+  const later = current.filter((m) => !loaded.has(m.id) && (live.has(m.id) || !m.id.startsWith(PENDING_PREFIX)))
+  return [...history, ...later]
 }
 
 // 끊김 뒤 다시 불러온 대화(history)에서 보낸 글(content) 뒤에 코치 답이 있는지.

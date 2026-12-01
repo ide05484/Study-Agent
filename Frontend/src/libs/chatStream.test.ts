@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, ChatResponse } from '../interfaces/chat.ts'
-import { addDelta, hasReplyAfter, parseStreamChunk, visibleStreamText } from './chatStream.ts'
+import { addDelta, hasReplyAfter, mergeReloaded, parseStreamChunk, visibleStreamText } from './chatStream.ts'
 
 const response: ChatResponse = {
   messages: [],
@@ -58,35 +58,57 @@ describe('요청별 글 쌓기', () => {
     expect(buffers.get(2)).toBe('둘째 요청')
   })
 
-  // 서버는 가장 새 요청에만 답하므로 seq가 가장 큰 요청의 글을 보인다(조각이 오는 순서와 상관없다)
+  // 서버는 가장 새 요청에만 답하므로 진행 중인 seq 중 가장 큰 요청의 글을 보인다(조각이 오는 순서와 상관없다)
   it('seq 1이 나중에 조각을 받아도 seq 2의 글을 보인다', () => {
     let buffers = new Map<number, string>()
     buffers = addDelta(buffers, 2, '둘째')
     buffers = addDelta(buffers, 1, '첫째')
-    expect(visibleStreamText(buffers)).toBe('둘째')
+    expect(visibleStreamText(buffers, [1, 2])).toBe('둘째')
     buffers = addDelta(buffers, 2, ' 요청')
     buffers = addDelta(buffers, 1, ' 요청')
-    expect(visibleStreamText(buffers)).toBe('둘째 요청')
+    expect(visibleStreamText(buffers, [1, 2])).toBe('둘째 요청')
   })
 
-  it('가장 큰 seq의 글이 비었으면 글이 있는 seq 중 가장 큰 것을 보인다', () => {
-    let buffers = new Map<number, string>()
-    buffers = addDelta(buffers, 1, '첫째')
-    buffers = addDelta(buffers, 2, '')
-    expect(visibleStreamText(buffers)).toBe('첫째')
+  it('seq 1이 흐르는 중 seq 2를 보내 아직 글이 없으면 빈 글이다(seq 1의 글을 보이지 않는다)', () => {
+    const buffers = addDelta(new Map(), 1, '첫째')
+    expect(visibleStreamText(buffers, [1, 2])).toBe('')
   })
 
-  it('쌓인 글이 없으면 빈 글이다', () => {
-    expect(visibleStreamText(new Map())).toBe('')
+  it('진행 중인 요청이 없으면 빈 글이다', () => {
+    expect(visibleStreamText(new Map(), [])).toBe('')
+    expect(visibleStreamText(addDelta(new Map(), 1, '첫째'), [])).toBe('')
   })
 
-  it('seq 2가 끝나 맵에서 지워지면 seq 1의 글을 보인다', () => {
+  it('seq 2가 끝나면 seq 1의 글을 보인다', () => {
     let buffers = new Map<number, string>()
     buffers = addDelta(buffers, 1, '첫째')
     buffers = addDelta(buffers, 2, '둘째')
-    expect(visibleStreamText(buffers)).toBe('둘째')
-    buffers.delete(2)
-    expect(visibleStreamText(buffers)).toBe('첫째')
+    expect(visibleStreamText(buffers, new Set([1, 2]))).toBe('둘째')
+    expect(visibleStreamText(buffers, new Set([1]))).toBe('첫째')
+  })
+})
+
+describe('끊김 뒤 다시 불러온 대화 합치기', () => {
+  it('다시 불러오는 동안 다른 요청의 done으로 붙은 저장된 답을 남긴다', () => {
+    const history = [message('a', 'user', 'A'), message('b', 'user', 'B')]
+    const current = [message('b', 'user', 'B'), message('b2', 'assistant', 'B 답'), message('pending-1', 'user', 'A')]
+    expect(mergeReloaded(history, current, new Set()).map((m) => m.id)).toEqual(['a', 'b', 'b2'])
+  })
+
+  it('다시 불러오는 동안 보낸 진행 중인 글은 남기고, 끝난 요청의 임시 말풍선과 대기 말풍선은 버린다', () => {
+    const history = [message('a', 'user', 'A')]
+    const current = [
+      message('pending-1', 'user', 'A'),
+      message('pending-2', 'user', 'C'),
+      message('pending-reply', 'assistant', '답변을 쓰고 있어요…'),
+    ]
+    expect(mergeReloaded(history, current, new Set(['pending-2'])).map((m) => m.id)).toEqual(['a', 'pending-2'])
+  })
+
+  it('양쪽에 있는 저장된 메시지는 다시 불러온 것 하나만 둔다', () => {
+    const history = [message('a', 'user', 'A'), message('a2', 'assistant', 'A 답')]
+    const current = [message('a', 'user', 'A'), message('a2', 'assistant', '흘러나온 글')]
+    expect(mergeReloaded(history, current, new Set())).toEqual(history)
   })
 })
 
