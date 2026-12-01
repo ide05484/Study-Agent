@@ -64,10 +64,20 @@ export async function sendChatMessage(content: string, onDelta?: (text: string) 
     throw new Error('답변을 받지 못했어요.')
   }
   const streaming = res.headers.get('content-type')?.includes('application/x-ndjson') ?? false
-  const data = streaming ? await readChatStream(res, onDelta) : ((await res.json()) as ChatResponse | null)
+  const data = streaming ? await readStreamOrEmit(res, onDelta) : ((await res.json()) as ChatResponse | null)
   if (!data) throw new Error('답변을 받지 못했어요.')
   if (data.logged || data.planChanged) emitPlanChanged()
   return data
+}
+
+// 스트림이 끊겨도 서버는 학습 기록·순공시간을 저장했을 수 있다. 무엇이 저장됐는지 모르니 오늘의 분량을 항상 다시 불러오게 알린다
+async function readStreamOrEmit(res: Response, onDelta?: (text: string) => void): Promise<ChatResponse> {
+  try {
+    return await readChatStream(res, onDelta)
+  } catch (e) {
+    if (e instanceof StreamInterruptedError) emitPlanChanged()
+    throw e
+  }
 }
 
 // 스트림을 줄 단위로 읽어 delta는 흘려보내고 done의 응답을 돌려준다.
@@ -86,6 +96,7 @@ async function readChatStream(res: Response, onDelta?: (text: string) => void): 
     }
   }
 
+  let failed = false
   try {
     for (;;) {
       const { done, value } = await reader.read()
@@ -96,10 +107,13 @@ async function readChatStream(res: Response, onDelta?: (text: string) => void): 
     }
     // 마지막 줄의 줄바꿈이 없을 수도 있으므로 남은 버퍼를 한 줄로 더 읽는다
     handle(parseStreamChunk(buffer, '\n').events)
-  } catch (e) {
-    console.error('답변 스트림이 끊겼어요', e)
+  } catch {
+    // 로그는 훅이 '채팅 전송 실패'로 남기므로 여기서는 남기지 않는다
+    failed = true
     throw new StreamInterruptedError()
   } finally {
+    // 읽다가 실패했거나 done을 받지 못했으면 연결을 닫는다. 이미 닫혔거나 오류 난 스트림의 취소 실패는 무시한다
+    if (failed || !result) void reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 

@@ -1,6 +1,6 @@
-import type { ChatResponse, StreamEvent } from '../interfaces/chat.ts'
+import type { ChatMessage, ChatResponse, StreamEvent } from '../interfaces/chat.ts'
 
-// 코치 답변 NDJSON 스트림을 읽는 순수 로직. 네트워크·Supabase는 api/chat.ts가 맡는다
+// 코치 답변 NDJSON 스트림을 읽고 끊김을 복구하는 순수 로직. 네트워크·Supabase는 api/chat.ts가 맡는다
 
 // 아직 덜 온 줄(buffer)에 새 청크를 이어 붙여 줄 단위로 끊는다.
 // 마지막 줄바꿈 뒤에 남은 글은 rest로 돌려주고 다음 청크와 함께 다시 읽는다
@@ -34,18 +34,32 @@ function toEvent(line: string): StreamEvent | null {
   return null
 }
 
-// 요청 순번(seq)별로 받은 글을 쌓는다. 방금 글을 받은 seq를 맨 뒤로 옮겨 둔다(visibleStreamText가 그 글을 보인다)
+// 요청 순번(seq)별로 받은 글을 쌓는다
 export function addDelta(buffers: Map<number, string>, seq: number, text: string): Map<number, string> {
   const next = new Map(buffers)
-  const current = next.get(seq) ?? ''
-  next.delete(seq)
-  next.set(seq, current + text)
+  next.set(seq, (next.get(seq) ?? '') + text)
   return next
 }
 
-// 대기 말풍선에 보일 글: 가장 최근에 글을 받은 seq의 글. 쌓인 글이 없으면 빈 글
+// 대기 말풍선에 보일 글: 글이 있는 seq 중 가장 큰 seq의 글. 쌓인 글이 없으면 빈 글
+// 서버는 가장 새 요청에만 답하므로 조각이 오는 순서와 상관없이 새 요청의 글을 보인다(두 답변이 번갈아 와도 튀지 않게)
 export function visibleStreamText(buffers: Map<number, string>): string {
+  let maxSeq = -Infinity
   let text = ''
-  for (const value of buffers.values()) text = value
+  for (const [seq, value] of buffers) {
+    if (value && seq > maxSeq) {
+      maxSeq = seq
+      text = value
+    }
+  }
   return text
+}
+
+// 끊김 뒤 다시 불러온 대화(history)에서 보낸 글(content) 뒤에 코치 답이 있는지.
+// 서버는 글을 trim해 저장한다. 같은 글이 여럿이면 마지막 것 뒤를 보고, 보낸 글을 찾지 못하면 답이 없는 것으로 본다
+// (마지막 메시지만 보면 복구 중 새로 보낸 글 때문에 답이 있어도 없다고 판정한다)
+export function hasReplyAfter(history: ChatMessage[], content: string): boolean {
+  const text = content.trim()
+  const index = history.findLastIndex((m) => m.role === 'user' && m.content === text)
+  return index >= 0 && history.slice(index + 1).some((m) => m.role === 'assistant')
 }

@@ -11,7 +11,7 @@ import {
 import { regeneratePlan } from '../api/plan.ts'
 import { fetchProfile } from '../api/profile.ts'
 import type { ChatMessage, ChatResponse } from '../interfaces/chat.ts'
-import { addDelta, visibleStreamText } from '../libs/chatStream.ts'
+import { addDelta, hasReplyAfter, visibleStreamText } from '../libs/chatStream.ts'
 import { todayKey } from '../libs/date.ts'
 import { toErrorMessage } from '../libs/errors.ts'
 import { welcomeText } from '../libs/welcome.ts'
@@ -51,6 +51,17 @@ export function useChat(date: string, readOnly: boolean): ChatState {
   const inFlightRef = useRef(new Set<number>())
   // 요청 순번별로 흘러나온 코치 답변 조각. 대기 말풍선에 보일 글을 고르는 데만 쓴다
   const streamRef = useRef(new Map<number, string>())
+  // 대기 말풍선 글 갱신을 예약한 프레임. 조각은 네트워크 청크마다 오므로 한 프레임에 한 번만 그린다
+  const frameRef = useRef<number | null>(null)
+
+  const cancelFrame = useCallback(() => {
+    if (frameRef.current === null) return
+    cancelAnimationFrame(frameRef.current)
+    frameRef.current = null
+  }, [])
+
+  // 언마운트하면 예약한 갱신을 취소한다
+  useEffect(() => cancelFrame, [cancelFrame])
 
   useEffect(() => {
     let ignore = false
@@ -127,16 +138,23 @@ export function useChat(date: string, readOnly: boolean): ChatState {
       setError(null)
       setMessages((prev) => [...prev.filter((m) => m.id !== PENDING_REPLY_ID), pendingUser, pendingReply])
 
-      // 이 요청의 조각을 쌓고 대기 말풍선에 보일 글을 바꾼다(여러 요청이 겹치면 가장 최근에 글이 온 요청의 글이다)
+      // 이 요청의 조각을 쌓고, 다음 프레임에 대기 말풍선 글을 바꾼다(여러 요청이 겹치면 가장 새 요청의 글이다)
       function appendDelta(text: string) {
         streamRef.current = addDelta(streamRef.current, seq, text)
-        const visible = visibleStreamText(streamRef.current)
-        setMessages((prev) => prev.map((m) => (m.id === PENDING_REPLY_ID ? { ...m, content: visible } : m)))
+        if (frameRef.current !== null) return
+        frameRef.current = requestAnimationFrame(() => {
+          frameRef.current = null
+          const visible = visibleStreamText(streamRef.current) || PENDING_REPLY
+          setMessages((prev) => prev.map((m) => (m.id === PENDING_REPLY_ID ? { ...m, content: visible } : m)))
+        })
       }
 
       // 이 요청이 끝났으니 진행 상태와 쌓아 둔 조각을 지운다. 대기 말풍선을 지울 차례인지 함께 돌려준다
       // (남은 요청이 없거나, 코치 답이 왔고 이보다 새 요청이 진행 중이 아니면 지운다. 서버는 가장 새 요청에만 답한다)
+      // 예약한 프레임은 취소한다. 남은 요청의 글은 호출하는 쪽이 visible로 바로 그리고,
+      // 다음 조각이 오면 다시 예약된다
       function finish(answered: boolean): { done: boolean; visible: string } {
+        cancelFrame()
         inFlightSeqs.delete(seq)
         setInFlight(inFlightSeqs.size)
         const buffers = new Map(streamRef.current)
@@ -172,8 +190,7 @@ export function useChat(date: string, readOnly: boolean): ChatState {
           console.error('채팅 다시 불러오기 실패', e)
           return null
         })
-        // 코치 답이 저장돼 있으면 마지막 메시지가 코치 답이다
-        const answered = history !== null && history[history.length - 1]?.role === 'assistant'
+        const answered = history !== null && hasReplyAfter(history, content)
         setMessages((prev) => {
           // 남은 요청이 있으면 대기 말풍선을 그대로 두되 끊긴 글은 지우고 남은 요청의 글로 되돌린다
           const tail = done
@@ -210,7 +227,7 @@ export function useChat(date: string, readOnly: boolean): ChatState {
         return false
       }
     },
-    [date],
+    [date, cancelFrame],
   )
 
   const send = useCallback(
