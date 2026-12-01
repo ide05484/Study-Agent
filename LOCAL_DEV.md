@@ -69,13 +69,16 @@ npm run dev                  # http://localhost:5173
 
 값은 대시보드 → Project Settings → API Keys에 있다. Publishable key는 브라우저에 노출돼도 되는 공개용 키이고, `.env.local`은 git에 올라가지 않는다.
 
-### 빌드 확인
+### 빌드·테스트 확인
 
 ```bash
 npm run lint      # oxlint
+npm test          # Vitest: libs/ 순수 함수 테스트 (libs/<이름>.test.ts)
 npm run build     # 타입 체크(tsc -b) + 프로덕션 빌드 → dist/
 npm run preview   # 빌드 결과를 http://localhost:4173 에서 확인
 ```
+
+테스트는 `libs/`의 순수 함수만 다룬다(컴포넌트·DOM 테스트는 없다). Supabase를 import하는 `api/`·`hooks/`는 테스트에서 불러오지 않는다.
 
 PWA(서비스워커, 설치, 푸시)는 `npm run dev`에서는 동작하지 않는다. `build` → `preview`로 확인한다.
 
@@ -108,6 +111,7 @@ PWA(서비스워커, 설치, 푸시)는 `npm run dev`에서는 동작하지 않�
 - Supabase MCP의 `apply_migration`으로 적용했다면 이력 버전이 적용 시각으로 기록된다. `supabase_migrations.schema_migrations`의 `version`을 로컬 파일 이름의 타임스탬프로 바꿔 둬야 CLI `db push`가 같은 파일을 다시 적용하지 않는다.
 - 개발 DB를 처음부터 다시 만들려면 `npx supabase db reset --linked`를 쓴다. **개발 프로젝트의 데이터가 모두 지워진다.**
 - Edge Function 로그는 대시보드 → Edge Functions → 함수 선택 → Logs에서 본다.
+- `chat` 답변 속도는 로그에서 `"call":"timing"` 줄로 본다. 요청 하나에 한 줄이고 `path`(`reply` GPT 답변 / `fixed` 정해진 문구 / `chip` / `limit` / `superseded` / `failed`), `total`(ms), `stages`(`load`·`insert`·`bundle`·`analyze`·`claim`·`save`·`context`·`reply`·`store`, 스트림이면 요청 시작부터 첫 조각까지의 `first_delta`)가 들어 있다. 토큰 사용량은 `"call":"analyze"`·`"call":"reply"` 줄이다. 로그 보관 기간이 짧으니(개발 프로젝트는 하루 정도) 측정은 쓰고 나서 바로 모은다.
 - Edge Function의 순수 로직(`_shared/plan.ts` 등)은 `npm test`(deno test)로 확인한다.
 
 ### Mock 공부 데이터
@@ -127,6 +131,10 @@ npx supabase db query --linked -f <저장소 밖 경로>/study-mock.sql      # �
 - **개발 프로젝트에서만 실행한다.** SQL은 그 사용자의 교재·계획·시험 기록을 지우고 다시 넣고, 시험일을 바꾼다. 채팅과 학습 기록은 그대로 둔다.
 - SQL을 넣은 뒤에는 계획이 비어 있다. 공부 설정에서 시험일을 저장하면(또는 교재를 바꾸면) `plan-generator`가 다시 나눈다.
 - `<USER_ID>`는 대시보드 Authentication → Users에서 확인한다.
+
+### 분석 GPT 모델·생각 수준 비교
+
+`Backend/`에서 `npm run analyze:compare -- --runs gpt-5.6:low,gpt-5.4-mini:low,gpt-4.1-mini:- --repeat 3`을 실행하면 합성 문장으로 chat 분석 호출의 속도와 결과 차이를 `모델:effort`별로 비교한다. 첫 항목이 기준이고, effort `-`는 `reasoning`을 보내지 않는다(추론 모델이 아닌 경우). `--runs`를 생략하면 기본 목록(8개)을 모두 돌린다. 모델이나 effort를 받지 않는다는 거절(400·403·404)을 받은 실행은 나머지 호출을 건너뛴다. 실제 OpenAI를 부르므로 비용이 들고, 키는 `supabase/functions/.env`의 `OPENAI_API_KEY`를 읽는다(`--out <저장소 밖 경로>/analyze-compare.json`을 주면 원문을 파일로 저장한다. 저장소 안에 쓰면 커밋될 수 있다).
 
 ## 4. 자주 나는 문제
 

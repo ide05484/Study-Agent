@@ -1,6 +1,5 @@
-import type { HeatDay, HeatLevel } from '../../hooks/useDashboard.ts'
-import { formatMonthDay } from '../../libs/date.ts'
-import { formatMinutes } from '../../libs/studyTime.ts'
+import { useState } from 'react'
+import { heatDayLabel, type HeatDay, type HeatLevel } from '../../libs/dashboard.ts'
 
 // Tailwind가 클래스를 찾을 수 있도록 단계별 클래스를 그대로 적는다
 const LEVEL_CLASSES: Record<HeatLevel, string> = {
@@ -13,38 +12,29 @@ const LEVEL_CLASSES: Record<HeatLevel, string> = {
 
 const LEVELS: HeatLevel[] = [0, 1, 2, 3, 4]
 
-function dayLabel(day: HeatDay): string | undefined {
-  const date = formatMonthDay(day.date)
-  switch (day.kind) {
-    case 'future':
-      return undefined
-    case 'time':
-      return `${date} · 순공 ${formatMinutes(day.minutes)}`
-    case 'dot':
-      return day.percent === null
-        ? `${date} · 순공시간 안 적음, 공부 기록 있음`
-        : `${date} · 순공시간 안 적음, 분량 ${day.percent}%`
-    case 'empty':
-      return `${date} · 기록 없음`
-  }
-}
-
 interface HeatCellProps {
   day: HeatDay
+  selected: boolean
+  onSelect: (date: string) => void
 }
 
-function HeatCell({ day }: HeatCellProps) {
-  const label = dayLabel(day)
+// 칸이 작아야 20주가 들어가므로 터치 영역 44px 규칙의 예외다(DESIGN.md)
+function HeatCell({ day, selected, onSelect }: HeatCellProps) {
+  const label = heatDayLabel(day)
   const colorClass = day.kind === 'future' ? '' : day.kind === 'time' ? LEVEL_CLASSES[day.level] : LEVEL_CLASSES[0]
+  const className = `flex aspect-square items-center justify-center rounded-[3px] ${colorClass}`
+  if (day.kind === 'future') return <span className={className} />
   return (
-    <span
-      className={`flex aspect-square items-center justify-center rounded-[3px] ${colorClass}`}
+    <button
+      type="button"
+      className={`${className} ${selected ? 'outline-2 outline-offset-1 outline-accent' : ''}`}
       title={label}
-      role={label ? 'img' : undefined}
       aria-label={label}
+      aria-pressed={selected}
+      onClick={() => onSelect(day.date)}
     >
       {day.kind === 'dot' && <span className="size-[40%] rounded-full bg-accent" aria-hidden="true" />}
-    </span>
+    </button>
   )
 }
 
@@ -55,6 +45,14 @@ interface StudyHeatmapProps {
 // GitHub 잔디처럼 하루 한 칸. 세로 7칸(월~일) × 가로 주 단위, 순공시간에 따라 heat-1~4.
 // 순공시간을 안 적은 날은 heat-0 칸에 점(분량 진행 또는 공부 기록이 있는 날)
 export default function StudyHeatmap({ days }: StudyHeatmapProps) {
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const selectedDay = days.find((day) => day.date === selectedDate)
+
+  // 같은 칸을 다시 누르면 선택을 푼다
+  function toggle(date: string) {
+    setSelectedDate((current) => (current === date ? null : date))
+  }
+
   return (
     <div>
       <div
@@ -63,10 +61,13 @@ export default function StudyHeatmap({ days }: StudyHeatmapProps) {
         aria-label="최근 공부 기록 잔디"
       >
         {days.map((day) => (
-          <HeatCell key={day.date} day={day} />
+          <HeatCell key={day.date} day={day} selected={day.date === selectedDate} onSelect={toggle} />
         ))}
       </div>
-      <div className="mt-2 flex flex-col items-end gap-1 text-xs text-muted" aria-hidden="true">
+      <p className="mt-2 min-h-5 text-sm text-fg" aria-live="polite">
+        {selectedDay ? heatDayLabel(selectedDay) : ''}
+      </p>
+      <div className="mt-1 flex flex-col items-end gap-1 text-xs text-muted" aria-hidden="true">
         <div className="flex items-center gap-[3px]">
           적음
           {LEVELS.map((level) => (

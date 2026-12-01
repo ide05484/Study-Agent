@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { SubjectProgress } from '../../hooks/useDashboard.ts'
+import type { SubjectProgress } from '../../libs/dashboard.ts'
 import type { Subject } from '../../interfaces/subject.ts'
 import { progressLabel } from '../../libs/books.ts'
 import { SUBJECT_LABELS } from '../../libs/subjects.ts'

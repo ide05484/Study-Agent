@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type UIEvent } from 'react'
 import { Navigate, useParams } from 'react-router'
 import ConfirmChips from '../components/chat/ConfirmChips.tsx'
 import TodayPlanButton from '../components/chat/TodayPlanButton.tsx'
@@ -9,6 +9,7 @@ import type { ChatRole } from '../interfaces/chat.ts'
 import { isConfirmChipShown } from '../libs/chatAction.ts'
 import { isDateKey, todayKey } from '../libs/date.ts'
 import { WELCOME_MESSAGE } from '../libs/menu.ts'
+import { isNearBottom } from '../libs/scroll.ts'
 
 // 말풍선: 코치는 왼쪽·surface, 사용자는 오른쪽·accent-soft. 꼬리 쪽 모서리만 4px
 const BUBBLE_CLASS: Record<ChatRole, string> = {
@@ -36,14 +37,25 @@ function ChatRoom({ date, readOnly }: ChatRoomProps) {
   const { messages, loaded, opening, sending, error, send, choose } = useChat(date, readOnly)
   const [draft, setDraft] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
+  // 사용자가 맨 아래 근처에 있는지(스크롤할 때마다 갱신). 위로 올려 읽는 중이면 답변이 흘러나와도 끌어내리지 않는다
+  const stickRef = useRef(true)
+  const shownCountRef = useRef(0)
   // 첫 메시지(코치)가 없을 때만 고정 문구를 맨 위에 그린다(이 기능 전 날짜, 첫 메시지 저장 실패)
   const showsWelcome = loaded && !opening && messages[0]?.role !== 'assistant'
   // 불러오거나 첫 메시지를 저장하는 동안은 보내지 않는다(조회 결과가 임시 말풍선을 덮어쓰지 않게)
   const blocked = !loaded || opening
 
+  // 메시지가 늘면(불러오기, 글 보내기, 칩 고르기) 맨 아래로 간다.
+  // 글만 바뀌면(답변 조각, 저장된 답으로 교체) 맨 아래 근처일 때만 따라간다
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end' })
+    const added = messages.length > shownCountRef.current
+    shownCountRef.current = messages.length
+    if (added || stickRef.current) bottomRef.current?.scrollIntoView({ block: 'end' })
   }, [messages])
+
+  function handleScroll(e: UIEvent<HTMLDivElement>) {
+    stickRef.current = isNearBottom(e.currentTarget)
+  }
 
   // 답을 기다리는 동안에도 보낼 수 있다
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
@@ -61,7 +73,7 @@ function ChatRoom({ date, readOnly }: ChatRoomProps) {
 
   return (
     <section className="flex h-full flex-col">
-      <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4">
+      <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4" onScroll={handleScroll}>
         {showsWelcome && <Bubble role="assistant">{WELCOME_MESSAGE}</Bubble>}
         {messages.map((m, i) => (
           <Fragment key={m.id}>

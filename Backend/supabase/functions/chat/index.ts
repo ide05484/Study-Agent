@@ -76,7 +76,7 @@ import {
   loadsTips,
   withoutSavedTip,
 } from "./knowledge.ts";
-import { analyzeMessage, generateReply } from "./llm.ts";
+import { analyzeMessage, type ReplyParams, streamReply } from "./llm.ts";
 import { type ChatRequest, parseChatRequest } from "./request.ts";
 import { chatResult } from "./response.ts";
 import {
@@ -86,6 +86,8 @@ import {
   studyTimeReply,
   tipSavedReply,
 } from "./reply.ts";
+import { encodeEvent, forwardDeltas, type StreamEvent } from "./stream.ts";
+import { createTimer, type Timer, type TimingPath } from "./timing.ts";
 import {
   appendWrapUp,
   expiredConfirmText,
@@ -103,6 +105,27 @@ interface Reply {
   action: ChatAction | null;
 }
 
+// 답변 GPT가 필요한 길. params로 GPT를 부르고 받은 전체 글을 finish에 넣어 최종 답을 만든다.
+// GPT가 실패하거나 빈 답이면 fallback을 쓴다(그래도 시간 로그의 path는 reply다)
+interface GeneratePlan {
+  params: ReplyParams;
+  finish(text: string): Reply;
+  fallback(): Reply;
+}
+
+// 답을 만드는 길. text면 정해진 글을 바로 저장해 JSON 한 번으로 돌려주고,
+// generate면 답변 GPT 조각을 흘려보내는 스트림으로 돌려준다
+type ReplyPlan =
+  | { kind: "text"; reply: Reply; path: "fixed" | "reply" }
+  | { kind: "generate"; plan: GeneratePlan };
+
+// 처리가 끝난 응답과 시간 로그에 남길 길.
+// path가 null이면 응답이 돌아간 뒤에도 본문이 흐르는 스트림이라 로그를 스트림 안에서 남긴다
+interface Handled {
+  response: Response;
+  path: TimingPath | null;
+}
+
 export default {
   // 사용자 JWT 필수. ctx.supabase는 RLS가 적용되어 본인 데이터만 다룬다
   fetch: withSupabase({ auth: "user" }, async (req, ctx) => {
@@ -115,15 +138,37 @@ export default {
       return Response.json({ error: "unauthorized" }, { status: 401 });
     }
 
+    // 400·401은 재지 않는다. 정상·실패 어느 쪽이든 시간 로그는 한 번만 남긴다
+    const timer = createTimer();
     try {
-      return await handleMessage(ctx.supabase, userId, request);
+      const { response, path } = await handleMessage(
+        ctx.supabase,
+        userId,
+        request,
+        timer,
+      );
+      if (path !== null) logTiming(timer, path);
+      return response;
     } catch (e) {
       // DB 오류 원문은 로그에만 남기고 응답에는 고정 코드만 보낸다
       console.error(JSON.stringify({ call: "handle", error: String(e) }));
+      logTiming(timer, "failed");
       return errorResponse("server_error");
     }
   }),
 };
+
+// 시간 로그 한 줄. firstDelta는 요청 시작부터 첫 글자까지의 ms로, 스트림 길에서만 넣는다
+// (단계가 아니라 겹치는 구간이라 mark로는 재지 못한다)
+function logTiming(
+  timer: Timer,
+  path: TimingPath,
+  firstDelta: number | null = null,
+): void {
+  const report = timer.report(path);
+  if (firstDelta !== null) report.stages.first_delta = Math.round(firstDelta);
+  console.log(JSON.stringify(report));
+}
 
 async function readRequest(req: Request): Promise<ChatRequest | null> {
   try {
@@ -137,7 +182,8 @@ async function handleMessage(
   sb: SupabaseClient,
   userId: string,
   request: ChatRequest,
-): Promise<Response> {
+  timer: Timer,
+): Promise<Handled> {
   const { profile, books } = await loadProfileAndBooks(sb);
   const now = new Date();
   const timezone = profile.timezone;
@@ -152,6 +198,7 @@ async function handleMessage(
     countTodayUserMessages(sb, today, timezone),
     loadLastCoachMessage(sb, today, timezone),
   ]);
+  timer.mark("load");
   // 칩으로 답하는 확인 메시지(교재 확인·공부 마무리)
   const pending: ConfirmAction | null =
     last?.role === "assistant" && isConfirmAction(last.action)
@@ -159,13 +206,13 @@ async function handleMessage(
       : null;
 
   // 확인 칩 요청, 또는 확인 단계에서 확답 목록의 말로 보낸 글은 분석 없이 처리한다(하루 상한도 보지 않는다)
-  const answerPending = (
+  const answerPending = async (
     answer: "yes" | "no",
     userText: string,
     valid: boolean,
     chipId: string | null,
-  ) =>
-    answerConfirm({
+  ): Promise<Handled> => ({
+    response: await answerConfirm({
       sb,
       userId,
       today,
@@ -175,7 +222,10 @@ async function handleMessage(
       chipId,
       answer,
       userText,
-    });
+      timer,
+    }),
+    path: "chip",
+  });
 
   if ("choice" in request) {
     const { choice } = request;
@@ -205,6 +255,7 @@ async function handleMessage(
       null,
       true,
     );
+    timer.mark("insert");
     const assistant = await insertMessage(
       sb,
       userId,
@@ -212,11 +263,16 @@ async function handleMessage(
       DAILY_LIMIT_REPLY,
       null,
     );
-    return Response.json(chatResult([user, assistant]));
+    timer.mark("store");
+    return {
+      response: Response.json(chatResult([user, assistant])),
+      path: "limit",
+    };
   }
 
   // 사용자 메시지를 먼저 저장하고(과목은 분석 뒤에 채운다), 앞서 보내 아직 처리 안 한 메시지와 묶어 분석한다
   const inserted = await insertMessage(sb, userId, "user", content, null);
+  timer.mark("insert");
   // 여기부터는 저장된 시각의 공부 날짜로 묶고 기록한다. 하루 경계(새벽 2시) 직전에 시작한 요청의 글이 다음 날로 저장돼도
   // 묶음 조회·처리 표시 범위에 들어가야 다음 날 다시 처리되지 않는다
   const day = studyDayKey(new Date(inserted.created_at), timezone);
@@ -239,8 +295,11 @@ async function handleMessage(
     books,
     held,
     asked,
+    timer,
   });
-  if (outcome.kind === "done") return outcome.response;
+  if (outcome.kind === "done") {
+    return { response: outcome.response, path: outcome.path };
+  }
   const { bundle, analysis } = outcome;
 
   // 처리 표시를 했으면 답변까지 끝까지 간다(다시 확인하지 않는다).
@@ -275,11 +334,12 @@ async function handleMessage(
       return { recorded, savedTime, savedTip };
     })(),
   ]);
+  timer.mark("save");
   // 순공시간을 말했는데 저장하지 못했으면(범위 밖) 다시 묻는다
   const studyTimeInvalid = analysis.studyTimeInvalid ||
     (analysis.studyTime !== null && savedTime === null);
 
-  const reply = await buildReply({
+  const plan = await buildReply({
     sb,
     // 분석과 같은 길이 상한(최근 10개·4000자)으로 자른다
     content: bundleInput(bundle.map((m) => m.content)),
@@ -295,32 +355,168 @@ async function handleMessage(
     bundleIds: bundle.map((m) => m.id),
     pending: held,
     asked,
+    timer,
   });
-  if (recorded.length > 0 && studyTimeInvalid) {
-    reply.text = `${reply.text}\n${STUDY_TIME_ASK}`;
+  // 기록은 있는데 순공시간을 저장하지 못했으면 답 끝에 다시 묻는 문장을 붙인다
+  // (스트림 길에서는 전체 글을 받은 뒤에 붙는다)
+  const withStudyTimeAsk = (reply: Reply): Reply =>
+    recorded.length > 0 && studyTimeInvalid
+      ? { ...reply, text: `${reply.text}\n${STUDY_TIME_ASK}` }
+      : reply;
+  const logged = recorded.length > 0;
+
+  if (plan.kind === "text") {
+    const reply = withStudyTimeAsk(plan.reply);
+    const assistant = await insertMessage(
+      sb,
+      userId,
+      "assistant",
+      reply.text,
+      analysis.subject,
+      reply.action,
+    );
+    timer.mark("store");
+    return {
+      response: Response.json(chatResult([user, assistant], { logged })),
+      path: plan.path,
+    };
   }
 
-  const assistant = await insertMessage(
-    sb,
-    userId,
-    "assistant",
-    reply.text,
-    analysis.subject,
-    reply.action,
-  );
-  return Response.json(
-    chatResult([user, assistant], { logged: recorded.length > 0 }),
-  );
+  // 답변 GPT가 필요한 길만 조각을 흘려보낸다. 코치 메시지 저장과 시간 로그는 스트림 안에서 끝낸다
+  return {
+    response: new Response(
+      replyStream({
+        sb,
+        userId,
+        user,
+        plan: plan.plan,
+        subject: analysis.subject,
+        logged,
+        withStudyTimeAsk,
+        timer,
+      }),
+      { headers: { "content-type": "application/x-ndjson" } },
+    ),
+    path: null,
+  };
 }
 
-// 이 요청이 답할 묶음과 분석. 답할 차례가 아니거나(밀림) claim 전에 실패했으면 바로 돌려줄 응답
+// 답변 GPT 경로의 응답 본문(NDJSON 한 줄씩).
+// 조각을 delta로 보내고, 모은 전체 글로 최종 답을 만들어 코치 메시지를 저장한 뒤
+// done으로 JSON 경로와 같은 ChatResponse를 보낸다.
+// 화면이 끊겨 보내기가 실패해도 저장까지 끝까지 가고, 저장이 실패하면 done 없이 오류로 닫는다
+function replyStream(p: {
+  sb: SupabaseClient;
+  userId: string;
+  user: ChatMessageRow;
+  plan: GeneratePlan;
+  subject: ChatMessageRow["subject"];
+  logged: boolean;
+  withStudyTimeAsk: (reply: Reply) => Reply;
+  timer: Timer;
+}): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      const send = (event: StreamEvent): void => {
+        controller.enqueue(encoder.encode(encodeEvent(event)));
+      };
+      // 요청 시작부터 첫 글자까지 걸린 ms(사용자가 실제로 기다린 시간)
+      let firstDelta: number | null = null;
+      const work = (async () => {
+        try {
+          let reply: Reply;
+          try {
+            const text = await forwardDeltas(
+              streamReply(p.plan.params),
+              (event) => {
+                // report는 타이머를 바꾸지 않는다. 여기서는 요청 시작부터의 total만 쓴다
+                firstDelta ??= p.timer.report("reply").total;
+                send(event);
+              },
+            );
+            p.timer.mark("reply");
+            reply = p.plan.finish(text.trim());
+          } catch (e) {
+            p.timer.mark("reply");
+            console.error(JSON.stringify({ call: "reply", error: String(e) }));
+            reply = p.plan.fallback();
+          }
+          reply = p.withStudyTimeAsk(reply);
+
+          let assistant: ChatMessageRow;
+          try {
+            assistant = await insertMessage(
+              p.sb,
+              p.userId,
+              "assistant",
+              reply.text,
+              p.subject,
+              reply.action,
+            );
+          } catch (e) {
+            // 저장하지 못하면 done 없이 오류로 닫는다(화면은 done 없이 끝난 스트림을 실패로 본다)
+            console.error(JSON.stringify({ call: "store", error: String(e) }));
+            p.timer.mark("store");
+            logTiming(p.timer, "failed", firstDelta);
+            controller.error(new Error("store_failed"));
+            return;
+          }
+          p.timer.mark("store");
+          // 응답은 시간 로그 전에 만든다. 여기서 던지면 바깥 catch가 시간 로그를 한 번 남기고
+          // 오류로 닫는다(done도 close도 없이 스트림이 남지 않게)
+          const response = chatResult([p.user, assistant], {
+            logged: p.logged,
+          });
+          logTiming(p.timer, "reply", firstDelta);
+          try {
+            send({ type: "done", response });
+            controller.close();
+          } catch {
+            // 화면이 이미 끊겼다. 저장은 끝났으므로 더 할 일이 없다
+          }
+        } catch (e) {
+          // 어디서 터졌든 요청당 시간 로그 한 줄은 남긴다(이 자리는 fetch 핸들러의 catch가 받지 못한다)
+          console.error(JSON.stringify({ call: "stream", error: String(e) }));
+          logTiming(p.timer, "failed", firstDelta);
+          try {
+            controller.error(new Error("stream_failed"));
+          } catch {
+            // 이미 닫힌 스트림이다
+          }
+        }
+      })();
+      // 응답 본문을 돌려준 뒤에도 저장이 끝나야 하므로 런타임에 작업을 붙인다
+      keepAlive(work);
+      return work;
+    },
+  });
+}
+
+// Supabase Edge Runtime에서만 있는 전역(Deno 타입에 없어 좁게 선언한다).
+// 응답을 돌려준 뒤에도 끝나야 하는 작업을 붙인다
+declare const EdgeRuntime:
+  | { waitUntil?(work: Promise<unknown>): void }
+  | undefined;
+
+// 응답 뒤 작업이 끊기지 않게 런타임에 알린다. 이 전역이 없는 환경(로컬 deno check·테스트)에서는 그냥 넘긴다.
+// 끊기지 않는지 실측은 Task 11
+function keepAlive(work: Promise<unknown>): void {
+  try {
+    if (typeof EdgeRuntime !== "undefined") EdgeRuntime?.waitUntil?.(work);
+  } catch (e) {
+    console.error(JSON.stringify({ call: "wait_until", error: String(e) }));
+  }
+}
+
+// 이 요청이 답할 묶음과 분석. 답할 차례가 아니거나(밀림) claim 전에 실패했으면 바로 돌려줄 응답과 그 길
 type BundleOutcome =
   | {
     kind: "claimed";
     bundle: { id: string; content: string }[];
     analysis: Analysis;
   }
-  | { kind: "done"; response: Response };
+  | { kind: "done"; response: Response; path: TimingPath };
 
 // 저장한 사용자 메시지(inserted)를 앞서 보내 아직 처리 안 한 메시지와 묶어 분석하고 처리 표시(claim)한다.
 // day는 inserted가 저장된 시각의 공부 날짜다
@@ -333,24 +529,36 @@ async function analyzeBundle(p: {
   // 마지막 코치 메시지에 받아 둔 교재 초안과 직전 질문
   held: BookAddAction | null;
   asked: AskedAbout;
+  timer: Timer;
 }): Promise<BundleOutcome> {
-  const { sb, inserted, day, timezone } = p;
-  const done = (response: Response): BundleOutcome => ({
+  const { sb, inserted, day, timezone, timer } = p;
+  const done = (response: Response, path: TimingPath): BundleOutcome => ({
     kind: "done",
     response,
+    path,
   });
   // 여기부터 claim 결과가 나오기 전까지 실패하면 failBeforeClaim이 이 메시지를 지울지 남길지 정한다
-  const failBefore = async (failure: Response) =>
-    done(await failBeforeClaim(sb, inserted, day, timezone, failure));
+  const failBefore = async (failure: Response) => {
+    const { response, path } = await failBeforeClaim(
+      sb,
+      inserted,
+      day,
+      timezone,
+      failure,
+    );
+    return done(response, path);
+  };
 
   let bundle: { id: string; content: string }[];
   try {
     const unhandled = await loadUnhandledUserMessages(sb, day, timezone);
+    timer.mark("bundle");
     // 이 메시지 뒤에 온 글은 그 요청이 묶는다. 목록에 없으면 더 새 요청이 이미 이 메시지까지 묶어 처리 표시했다
     const end = unhandled.findIndex((m) => m.id === inserted.id);
-    if (end < 0) return done(supersededResponse(inserted));
+    if (end < 0) return done(supersededResponse(inserted), "superseded");
     bundle = unhandled.slice(0, end + 1);
   } catch (e) {
+    timer.mark("bundle");
     console.error(JSON.stringify({ call: "load_bundle", error: String(e) }));
     return await failBefore(errorResponse("server_error"));
   }
@@ -364,7 +572,9 @@ async function analyzeBundle(p: {
       p.held?.draft ?? null,
       p.asked,
     );
+    timer.mark("analyze");
   } catch (e) {
+    timer.mark("analyze");
     console.error(JSON.stringify({ call: "analyze", error: String(e) }));
     return await failBefore(
       Response.json({ error: "analysis_failed" }, { status: 502 }),
@@ -374,12 +584,14 @@ async function analyzeBundle(p: {
   let claimed: boolean;
   try {
     claimed = await claimUserMessages(sb, inserted.id, day, timezone);
+    timer.mark("claim");
   } catch (e) {
+    timer.mark("claim");
     console.error(JSON.stringify({ call: "claim", error: String(e) }));
     return await failBefore(errorResponse("server_error"));
   }
   // 분석하는 동안 더 새 글이 왔으면 그 요청이 이 메시지까지 묶어 답한다. 여기서는 아무것도 저장하지 않는다
-  if (!claimed) return done(supersededResponse(inserted));
+  if (!claimed) return done(supersededResponse(inserted), "superseded");
   return { kind: "claimed", bundle, analysis };
 }
 
@@ -428,15 +640,15 @@ async function failBeforeClaim(
   today: string,
   timezone: string,
   failure: Response,
-): Promise<Response> {
+): Promise<{ response: Response; path: TimingPath }> {
   try {
     if (!await discardUserMessage(sb, inserted.id, today, timezone)) {
-      return supersededResponse(inserted);
+      return { response: supersededResponse(inserted), path: "superseded" };
     }
   } catch (e) {
     console.error(JSON.stringify({ call: "discard", error: String(e) }));
   }
-  return failure;
+  return { response: failure, path: "failed" };
 }
 
 // 확인 칩(또는 같은 뜻의 글)을 처리한다. GPT를 부르지 않는다.
@@ -453,8 +665,9 @@ async function answerConfirm(p: {
   chipId: string | null;
   answer: "yes" | "no";
   userText: string;
+  timer: Timer;
 }): Promise<Response> {
-  const { sb, userId, pending } = p;
+  const { sb, userId, pending, timer } = p;
   const user = await insertMessage(
     sb,
     userId,
@@ -464,12 +677,14 @@ async function answerConfirm(p: {
     null,
     true,
   );
+  timer.mark("insert");
 
   // 같은 칩을 거의 동시에 두 번 보내도 한쪽만 통하게, 방금 넣은 메시지 바로 앞이 확인 메시지인지 다시 본다
   const complete = pending?.kind === "book_add"
     ? completeDraft(pending.draft)
     : null;
   const [first, second] = await loadRecentMessages(sb, p.today, p.timezone, 2);
+  timer.mark("load");
   const fresh = pending !== null && p.last !== null && first?.id === user.id &&
     second?.id === p.last.id;
 
@@ -501,6 +716,7 @@ async function answerConfirm(p: {
           JSON.stringify({ call: "wrap_up_status", error: String(e) }),
         );
       }
+      timer.mark("context");
       ({ text, action } = wrapUpYesText({ minutes, done, total }));
     }
   } else if (fresh && pending?.kind === "book_add" && complete) {
@@ -516,6 +732,7 @@ async function answerConfirm(p: {
       } catch (e) {
         console.error(JSON.stringify({ call: "replan", error: String(e) }));
       }
+      timer.mark("save");
       let outcome: SaveOutcome;
       if (!result) {
         outcome = { kind: "failed" };
@@ -541,6 +758,7 @@ async function answerConfirm(p: {
     }
   }
   text ??= await expiredText(sb, pending, p.chipId);
+  timer.mark("load");
 
   const assistant = await insertMessage(
     sb,
@@ -550,6 +768,7 @@ async function answerConfirm(p: {
     null,
     action,
   );
+  timer.mark("store");
   return Response.json(
     chatResult([user, assistant], { planChanged, replanFailed }),
   );
@@ -591,15 +810,20 @@ async function buildReply(p: {
   pending: BookAddAction | null;
   // 직전 코치 메시지가 물은 것
   asked: AskedAbout;
-}): Promise<Reply> {
+  timer: Timer;
+}): Promise<ReplyPlan> {
   const { intent, subject, knowledge } = p.analysis;
   const hasLogs = p.recorded.length > 0;
   // 정해진 문구로 답할 때도 이번에 저장한 잘 맞은 방법은 알린다
   const withTip = (text: string): string =>
     p.savedTip ? `${text}\n${tipSavedReply(p.savedTip.subject)}` : text;
-  const fixed = (text: string, action: ChatAction | null = null): Reply => ({
-    text: withTip(text),
-    action,
+  const fixed = (
+    text: string,
+    action: ChatAction | null = null,
+  ): ReplyPlan => ({
+    kind: "text",
+    reply: { text: withTip(text), action },
+    path: "fixed",
   });
 
   // 순공시간을 저장하지 못한 메시지는 의도보다 먼저 다시 묻는다(기록이 있으면 답 끝에 붙인다).
@@ -643,14 +867,18 @@ async function buildReply(p: {
       : { text, action: null };
 
   if (!hasLogs && intent === "study_time" && p.savedTime) {
-    return closing(
-      withTip(studyTimeReply(p.savedTime.total, p.savedTime.date, p.today)),
-    );
+    return {
+      kind: "text",
+      reply: closing(
+        withTip(studyTimeReply(p.savedTime.total, p.savedTime.date, p.today)),
+      ),
+      path: "fixed",
+    };
   }
 
-  // 저장은 끝났으므로 현황 조회나 답변 호출이 실패해도 500 대신 대체 답변을 돌려준다.
+  // 저장은 끝났으므로 현황 조회가 실패해도 500 대신 대체 답변을 돌려준다.
   // 조회가 실패하면 처음에 읽은 교재만으로 대체 답변을 만든다
-  let ctx: CoachContext = {
+  const booksOnly: CoachContext = {
     today: p.today,
     examDate: p.examDate,
     books: p.books,
@@ -673,29 +901,48 @@ async function buildReply(p: {
         return { sections: [], tips: [] };
       }),
     ]);
-    ctx = loaded;
+    p.timer.mark("context");
     const tips = withoutSavedTip(known.tips, p.savedTip);
-    const text = await generateReply({
-      content: p.content,
-      intent: replyIntent,
-      ctx,
-      history,
-      knowledge: formatKnowledge(known.sections, tips),
-      options: {
-        savedStudyTime: p.savedTime
-          ? savedStudyTimeLabel(p.savedTime.total, p.savedTime.date, p.today)
-          : null,
-        hasKnowledge: known.sections.length > 0,
-        hasTips: tips.length > 0,
-        hardTimes: knowledge.includes("mental"),
-        savedTip: p.savedTip,
-        closingQuestion: askWrapUp,
+    return {
+      kind: "generate",
+      plan: {
+        params: {
+          content: p.content,
+          intent: replyIntent,
+          ctx: loaded,
+          history,
+          knowledge: formatKnowledge(known.sections, tips),
+          options: {
+            savedStudyTime: p.savedTime
+              ? savedStudyTimeLabel(
+                p.savedTime.total,
+                p.savedTime.date,
+                p.today,
+              )
+              : null,
+            hasKnowledge: known.sections.length > 0,
+            hasTips: tips.length > 0,
+            hardTimes: knowledge.includes("mental"),
+            savedTip: p.savedTip,
+            closingQuestion: askWrapUp,
+          },
+        },
+        finish: (text) => closing(text),
+        fallback: () =>
+          closing(fallbackReply(p.recorded, loaded, p.savedTime, p.savedTip)),
       },
-    });
-    return closing(text);
+    };
   } catch (e) {
+    p.timer.mark("context");
     console.error(JSON.stringify({ call: "reply", error: String(e) }));
-    return closing(fallbackReply(p.recorded, ctx, p.savedTime, p.savedTip));
+    // 현황 조회가 실패해 대체 답변으로 갔어도 답변 GPT 경로로 센다
+    return {
+      kind: "text",
+      reply: closing(
+        fallbackReply(p.recorded, booksOnly, p.savedTime, p.savedTip),
+      ),
+      path: "reply",
+    };
   }
 }
 
