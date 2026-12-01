@@ -32,7 +32,7 @@
 ## Global Constraints
 
 - 문구는 한국어 해요체([coach-tone](../../coach/coach-tone.md)). 로그·코드 주석도 한국어.
-- 메시지당 GPT 호출은 분석 1번 + 답변 1번까지, `reasoning: low`, 출력 상한(분석 1500·답변 2000), 재시도 없음, 답변 timeout 30초를 유지한다. 모델은 `gpt-5.6` 하나(분석 건너뛰기·작은 모델은 하지 않는다). **예외(2026-12-01 사용자 결정): 분석 호출의 `reasoning`만 Task 10a의 비교 결과로 낮출 수 있다.** 답변은 `low` 유지.
+- 메시지당 GPT 호출은 분석 1번 + 답변 1번까지, `reasoning: low`, 출력 상한(분석 1500·답변 2000), 재시도 없음, 답변 timeout 30초를 유지한다. 모델은 `gpt-5.6` 하나(분석 건너뛰기·작은 모델은 하지 않는다). **예외(2026-12-01 사용자 결정): 분석 호출의 `reasoning`만 Task 10a의 비교 결과로 낮출 수 있다.** 답변은 `low` 유지. **예외 2(2026-12-01 사용자 결정, Task 10a에서 `low` 유지가 나온 뒤): 분석 호출만 Task 10b 비교로 다른 모델을 쓸 수 있다.** 답변 모델은 `gpt-5.6` 유지.
 - 스트리밍은 claim과 저장이 끝난 **뒤** 답변 GPT를 부를 때 시작한다. 저장 순서(학습 기록 → 순공시간 → 잘 맞은 방법)와 밀림 판단은 바뀌지 않는다. 마무리 질문·잘 맞은 방법 문장은 `done`의 코치 메시지에 붙는다.
 - 정해진 문구·칩·밀림 응답의 모양(JSON 한 번)과 마이그레이션은 바뀌지 않는다. 이미 배포된 마이그레이션은 고치지 않는다.
 - 로그(`console.log/error`)에 사용자 글·답변 원문을 남기지 않는다.
@@ -65,6 +65,7 @@
 | 8 | Native | 측정 결과를 사용자에게 보이고 확인 |
 | 9~10 | Subagent + 리뷰 | 서버 스트림, 화면 스트림 |
 | 10a | Subagent + 리뷰 → Native(실행·결정) | 비교 스크립트는 구현자, OpenAI 호출 실행과 값 결정은 진행자 |
+| 10b | Subagent + 리뷰 → Native(실행·결정) | 모델 비교 옵션·DB 동시 조회는 구현자, 실행·결정은 진행자 |
 | 11 | Native ☁️ | 배포, 실제 채팅 확인, 문서 |
 | 끝 | 계획 범위 리뷰(task-reviewer + code-reviewer, 같은 diff), 로드맵·History README 정리 | |
 
@@ -235,6 +236,25 @@
 - [ ] **Step 3: 확인·커밋** — `npm test`, `npx deno check --no-lock --config supabase/functions/chat/deno.json supabase/functions/chat/index.ts`, `npx tsc --noEmit`이 스크립트에 쓸 수 있으면 함께(아니면 `npx tsx scripts/analyze-compare.ts --help`가 오류 없이 도는지). 실제 OpenAI 호출은 하지 않는다. → `chore: 분석 생각 수준 비교 스크립트`
 - [ ] **Step 4 (Native): 실행과 결정** — 진행자가 `npm run analyze:compare`를 돌린다. **채택 기준**: 후보 effort가 (a) 실패 0건, (b) 비교 필드 차이가 `low`끼리의 흔들림보다 많지 않고 학습 기록·순공시간 표본에서는 차이 0건, (c) 분석 시간 중앙값이 low보다 1초 이상 짧다. 기준을 넘는 값 중 가장 빠른 것을 고르고, 없으면 `low`를 유지한다. 결과 표와 결정을 사용자에게 보이고 History에 적는다.
 - [ ] **Step 5: 반영** — 채택한 값으로 `ANALYZE_REASONING_EFFORT`를 바꾸고 `npm test`·deno check → `perf: 분석 GPT 생각 수준을 <값>으로`. Task 11 배포에 함께 실리고, Task 11 Step 3에서 실제 `analyze` 시간도 비교한다.
+
+### Task 10b: 분석 모델 비교와 DB 동시 조회 (2026-12-01 추가)
+
+**배경:** Task 10a 결과(24표본×3): `low` 중앙 2.72초, `minimal`은 `gpt-5.6` 미지원, `none`은 -0.41초뿐이고 기록 표본 분량 차이 1건 → `low` 유지. 사용자 목표는 "늦어도 5초 안에 첫 글자". 스트리밍 뒤에도 첫 글자까지 DB 약 1.2초 + 분석 약 4.5초(실제 채팅) + 답변 첫 조각이 남는다. 사용자는 "분석만 작은 모델 비교(정확도가 `low`와 같을 때만 바꿈) + DB 동시 조회"를 골랐다.
+
+**Files:**
+- Modify: `Backend/scripts/analyze-compare.ts`, `Backend/supabase/functions/chat/llm.ts`(분석 모델 상수), `Backend/supabase/functions/chat/index.ts`(조회 동시 실행), `LOCAL_DEV.md`
+
+**Interfaces:**
+- Produces: `llm.ts`의 `ANALYZE_MODEL` 상수(값은 우선 `MODEL`, 동작 변경 없음). 답변은 `MODEL` 그대로
+- 비교 스크립트: `--runs <모델:effort,…>`(기본 `gpt-5.6:low,gpt-5.4-mini:low,gpt-5.4-mini:none,gpt-5.4-nano:low,gpt-4.1-mini:-,gpt-5.6-luna:low,gpt-5.6-terra:low,gpt-5.6-sol:low`). effort `-`는 `reasoning`을 보내지 않는다(추론 모델이 아닌 경우). 첫 항목이 기준(지금 운영값 `gpt-5.6:low`)이고 최빈값 비교·핵심/보조 필드·순서 회전·`--out`은 Task 10a 그대로. 기존 `--efforts`는 `--runs`로 대체하거나 둘 다 받는다(만드는 사람이 정한다)
+- 지원하지 않는 모델·값(400 `Unsupported`·`does not exist`·`not supported` 등)은 그 실행 전체를 건너뛰고 실패로 센다(Task 10a에서 문구 판별이 안 걸려 72회를 다 부른 문제)
+
+- [ ] **Step 1: 비교 스크립트 모델 옵션** — 위 인터페이스대로. 표에 모델·effort를 함께 보인다.
+- [ ] **Step 2: `llm.ts`** — 분석 호출의 `model: MODEL`을 `ANALYZE_MODEL`로(값 `MODEL`). 주석에 Task 10b 비교로 정한다고 적는다.
+- [ ] **Step 3: DB 동시 조회** — `handleMessage` 경로에서 서로 기다릴 필요 없는 조회를 `Promise.all`로 묶는다(예: 처음 조회 `load`의 프로필·교재·마지막 메시지, 답변 문맥 `context`의 현황·공부법·잘 맞은 방법). **저장 순서(사용자 글 → claim → 학습 기록 → 순공시간 → 잘 맞은 방법 → 코치 메시지)와 claim 전후 관계는 바꾸지 않는다.** 응답·저장 결과·timing 단계 이름은 그대로. 이미 동시에 하고 있으면 그대로 두고 보고에 적는다.
+- [ ] **Step 4: 확인·커밋** — `npm test`, chat `deno check`, 스크립트는 가짜 서버로 흐름 확인(실제 OpenAI 호출 금지). → `perf: 분석 모델 비교 옵션과 chat 조회 동시 실행`
+- [ ] **Step 5 (Native): 실행과 결정** — 진행자가 비교를 돌린다. 채택 기준은 Task 10a와 같다: (a) 실패 0건, (b) 차이 비율이 기준 흔들림보다 크지 않고 핵심 표본×핵심 필드 차이 0건, (c) 분석 시간 중앙값이 기준보다 1초 이상 짧다. 넘는 것 중 가장 빠른 것. 결과 표와 결정을 사용자에게 보이고, 채택하면 `ANALYZE_MODEL`을 바꿔 `perf: 분석 모델을 <모델>로` 커밋.
+- [ ] **Step 6 (Native ☁️):** 사용자 승인 뒤 배포, 실제 채팅 `timing`으로 `analyze`·`first_delta`를 스트리밍만 배포했을 때(Task 11 Step 1 측정)와 비교해 History에 적는다.
 
 ### Task 11: 배포·채팅 확인·문서 (Native ☁️)
 
