@@ -111,6 +111,7 @@ PWA(서비스워커, 설치, 푸시)는 `npm run dev`에서는 동작하지 않�
 - Supabase MCP의 `apply_migration`으로 적용했다면 이력 버전이 적용 시각으로 기록된다. `supabase_migrations.schema_migrations`의 `version`을 로컬 파일 이름의 타임스탬프로 바꿔 둬야 CLI `db push`가 같은 파일을 다시 적용하지 않는다.
 - 개발 DB를 처음부터 다시 만들려면 `npx supabase db reset --linked`를 쓴다. **개발 프로젝트의 데이터가 모두 지워진다.**
 - Edge Function 로그는 대시보드 → Edge Functions → 함수 선택 → Logs에서 본다.
+- `chat` 답변 속도는 로그에서 `"call":"timing"` 줄로 본다. 요청 하나에 한 줄이고 `path`(`reply` GPT 답변 / `fixed` 정해진 문구 / `chip` / `limit` / `superseded` / `failed`), `total`(ms), `stages`(`load`·`insert`·`bundle`·`analyze`·`claim`·`save`·`context`·`reply`·`store`, 스트림이면 요청 시작부터 첫 조각까지의 `first_delta`)가 들어 있다. 토큰 사용량은 `"call":"analyze"`·`"call":"reply"` 줄이다. 로그 보관 기간이 짧으니(개발 프로젝트는 하루 정도) 측정은 쓰고 나서 바로 모은다.
 - Edge Function의 순수 로직(`_shared/plan.ts` 등)은 `npm test`(deno test)로 확인한다.
 
 ### Mock 공부 데이터
