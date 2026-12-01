@@ -32,7 +32,7 @@
 ## Global Constraints
 
 - 문구는 한국어 해요체([coach-tone](../../coach/coach-tone.md)). 로그·코드 주석도 한국어.
-- 메시지당 GPT 호출은 분석 1번 + 답변 1번까지, `reasoning: low`, 출력 상한(분석 1500·답변 2000), 재시도 없음, 답변 timeout 30초를 유지한다. 모델은 `gpt-5.6` 하나(분석 건너뛰기·작은 모델은 하지 않는다).
+- 메시지당 GPT 호출은 분석 1번 + 답변 1번까지, `reasoning: low`, 출력 상한(분석 1500·답변 2000), 재시도 없음, 답변 timeout 30초를 유지한다. 모델은 `gpt-5.6` 하나(분석 건너뛰기·작은 모델은 하지 않는다). **예외(2026-12-01 사용자 결정): 분석 호출의 `reasoning`만 Task 10a의 비교 결과로 낮출 수 있다.** 답변은 `low` 유지.
 - 스트리밍은 claim과 저장이 끝난 **뒤** 답변 GPT를 부를 때 시작한다. 저장 순서(학습 기록 → 순공시간 → 잘 맞은 방법)와 밀림 판단은 바뀌지 않는다. 마무리 질문·잘 맞은 방법 문장은 `done`의 코치 메시지에 붙는다.
 - 정해진 문구·칩·밀림 응답의 모양(JSON 한 번)과 마이그레이션은 바뀌지 않는다. 이미 배포된 마이그레이션은 고치지 않는다.
 - 로그(`console.log/error`)에 사용자 글·답변 원문을 남기지 않는다.
@@ -64,6 +64,7 @@
 | 7 | Native(질문) → Subagent + 리뷰 | 위치·형태는 사용자 결정 |
 | 8 | Native | 측정 결과를 사용자에게 보이고 확인 |
 | 9~10 | Subagent + 리뷰 | 서버 스트림, 화면 스트림 |
+| 10a | Subagent + 리뷰 → Native(실행·결정) | 비교 스크립트는 구현자, OpenAI 호출 실행과 값 결정은 진행자 |
 | 11 | Native ☁️ | 배포, 실제 채팅 확인, 문서 |
 | 끝 | 계획 범위 리뷰(task-reviewer + code-reviewer, 같은 diff), 로드맵·History README 정리 | |
 
@@ -212,6 +213,28 @@
 - [ ] **Step 4: `useChat`** — `deliver`에 `onDelta`를 연결한다. 글 조각이 오면 대기 말풍선 글을 `visibleStreamText`로 바꾸고(처음엔 "답변을 쓰고 있어요…"), `done`이 오면 지금처럼 `settle`로 저장된 메시지로 교체하며 그 요청의 버퍼를 지운다. `StreamInterruptedError`면 **글을 입력창에 되돌리지 않고** 그날 채팅을 다시 불러와(`fetchChatMessages`) 목록을 바꾼다. 다시 불러와도 코치 답이 없으면 대기 말풍선을 지우고 "답변을 불러오지 못했어요. 잠시 후 채팅을 다시 열어 주세요." 안내(`error`)를 보인다(문구는 코치 톤에 맞게 다듬는다). 스트림 시작 전 실패는 지금처럼 말풍선을 지우고 글을 되돌린다.
 - [ ] **Step 5: 확인** — `npm test`, `npm run build`, `npm run lint`, `npm run format:check`.
 - [ ] **Step 6: 커밋** — `feat: 채팅 답변을 쓰는 대로 화면에 보이기`
+
+### Task 10a: 분석 GPT 생각 수준 낮추기 (2026-12-01 추가)
+
+**배경(Task 8 측정, 2026-12-01):** 답변 GPT 경로 6건의 전체 중앙값 10.1초 중 분석 4.5초(43%)·답변 4.6초(44%). 분석 입력은 약 1,950토큰이고 대부분 캐시돼 프롬프트를 줄여도 효과가 작다. 분석 시간은 생각(reasoning) 토큰을 따라간다(0개 → 약 2초, 약 190개 → 5~6초). 사용자는 "분석 호출만 생각 수준을 낮춰 비교하고, 결과가 나빠지면 low로 돌린다"를 골랐다.
+
+**Files:**
+- Create: `Backend/scripts/analyze-compare.ts`
+- Modify: `Backend/package.json`(`"analyze:compare": "tsx scripts/analyze-compare.ts"`), `Backend/supabase/functions/chat/llm.ts`(분석 `reasoning` 값을 상수로), `LOCAL_DEV.md`(실행 방법 한 줄)
+
+**Interfaces:**
+- Consumes: `analysisInstructions`·`bundleInput`(`chat/analysisPrompt.ts`), `ANALYSIS_SCHEMA`·`parseAnalysis`·`BookRef`(`chat/analysis.ts`), `MODEL`과 같은 모델 이름(`_shared/openai.ts`는 Deno용이라 스크립트는 `openai` npm 패키지를 쓴다)
+- Produces: `llm.ts`의 `ANALYZE_REASONING_EFFORT` 상수(분석 호출만), 답변 호출은 `"low"` 그대로
+
+- [ ] **Step 1: 비교 스크립트** — `analyze-compare.ts`는 분석 호출을 `chat`과 **같은 지침·스키마·출력 상한**으로 부르고 `reasoning.effort`만 바꿔 비교한다.
+  - 인자: `--efforts low,minimal,none`(기본값), `--repeat 3`(기본값). 키는 `supabase/functions/.env`의 `OPENAI_API_KEY`를 읽는다(값을 출력하지 않는다).
+  - 표본: 스크립트 안에 가짜 교재 목록(과목 4개, 쪽·챕터·Day·회차 단위 섞어서)과 합성 문장 12개 이상. 학습 기록(쪽 범위, 챕터, Day, 문제 수·틀린 수), 순공시간("4시간 했어", 마무리 질문 뒤 "4시간"), 잘 맞은 방법, 공부법 질문, 사용법, 교재 추가(정보 일부), 마무리 말, 섞인 글(기록 + 질문), 연달아 보낸 두 글 묶음, 애매한 글을 덮는다. 실제 사용자 글은 쓰지 않는다.
+  - 출력: effort별 분석 시간 중앙값·최대, 출력 토큰·생각 토큰 중앙값, 실패(응답 오류·`incomplete`·`parseAnalysis` 예외) 수. 표본마다 `low` 첫 결과와 **비교 필드**(intent, 과목, 교재, 분량·진도 값, 순공시간, 잘 맞은 방법 유무, 교재 추가 초안 값)가 다른 경우를 표본 이름과 함께 나열한다. 같은 effort 안의 반복끼리 달라진 것도 따로 센다(low끼리의 흔들림 기준선).
+  - 결과 원문 JSON은 `--out <경로>`가 있을 때만 파일로 쓴다.
+- [ ] **Step 2: `llm.ts`** — 분석 호출의 `reasoning: { effort: "low" }`를 `ANALYZE_REASONING_EFFORT` 상수로 바꾼다(값은 우선 `"low"`, 동작 변경 없음). 주석에 Task 10a 비교 결과로 정한다는 것을 적는다.
+- [ ] **Step 3: 확인·커밋** — `npm test`, `npx deno check --no-lock --config supabase/functions/chat/deno.json supabase/functions/chat/index.ts`, `npx tsc --noEmit`이 스크립트에 쓸 수 있으면 함께(아니면 `npx tsx scripts/analyze-compare.ts --help`가 오류 없이 도는지). 실제 OpenAI 호출은 하지 않는다. → `chore: 분석 생각 수준 비교 스크립트`
+- [ ] **Step 4 (Native): 실행과 결정** — 진행자가 `npm run analyze:compare`를 돌린다. **채택 기준**: 후보 effort가 (a) 실패 0건, (b) 비교 필드 차이가 `low`끼리의 흔들림보다 많지 않고 학습 기록·순공시간 표본에서는 차이 0건, (c) 분석 시간 중앙값이 low보다 1초 이상 짧다. 기준을 넘는 값 중 가장 빠른 것을 고르고, 없으면 `low`를 유지한다. 결과 표와 결정을 사용자에게 보이고 History에 적는다.
+- [ ] **Step 5: 반영** — 채택한 값으로 `ANALYZE_REASONING_EFFORT`를 바꾸고 `npm test`·deno check → `perf: 분석 GPT 생각 수준을 <값>으로`. Task 11 배포에 함께 실리고, Task 11 Step 3에서 실제 `analyze` 시간도 비교한다.
 
 ### Task 11: 배포·채팅 확인·문서 (Native ☁️)
 
