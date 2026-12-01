@@ -39,7 +39,7 @@
 - Frontend 의존 방향 `pages → hooks → api → libs`, DESIGN.md 색 토큰만, 새 색 토큰 없음. 터치 영역 44px 이상(잔디 칸은 칸 크기상 예외, DESIGN.md에 적는다).
 - "오늘"은 공부 날짜(새벽 2시 경계): 서버 `studyDayKey`, 화면 `todayKey`.
 - ☁️ 단계(`functions deploy`, 개발 DB 읽기 SQL)는 개발 프로젝트에만, 배포는 실행 전에 사용자 승인. 사용자 UUID·키·원문은 파일·커밋·History에 적지 않는다.
-- Task마다 `feature/dashboard`에 경로를 지정해 커밋한다. push는 사용자가 요청할 때만. 커밋에 Claude 표시 줄을 넣지 않는다(CLAUDE.md). History는 메인 세션이 새 파일 `History/2026-11-24-채팅속도-대시보드.md`에 Task별로 쌓고 History/README.md 목록에 추가한다.
+- Task마다 `feature/dashboard_chat_speed`(2026-12-01 `feature/dashboard`에서 이름 변경)에 경로를 지정해 커밋한다. push는 사용자가 요청할 때만. 커밋에 Claude 표시 줄을 넣지 않는다(CLAUDE.md). History는 메인 세션이 새 파일 `History/2026-11-24-채팅속도-대시보드.md`에 Task별로 쌓고 History/README.md 목록에 추가한다.
 - 범위 밖: 분석 건너뛰기, 모델 변경, 지난 날짜 학습 기록(F), 채팅 점수 입력(G), 어제 기록 묻기, 새벽 재분배·아침 알림, 대시보드 화면 재구성(영역 추가는 점수 추이 하나).
 
 ## Review Focus
@@ -269,5 +269,5 @@
   5. 대시보드: 잔디 칸을 누르면 그날 공부 시간이 아래에 보이고 같은 칸을 다시 누르면 닫힌다(폰 폭 포함), 점수 추이가 과목별로 보인다.
 - [ ] **Step 3: 속도 비교** — 스트리밍 이후 `timing` 로그로 `first_delta`와 전체 시간을 모으고 Task 8의 측정과 비교해 History에 적는다(첫 글자가 몇 초 빨라졌는지).
 - [ ] **Step 4: 문서** — SERVICE_FLOW(채팅 답변이 흘러나옴, 대시보드 잔디 칸 누르기·점수 추이), DESIGN(대시보드 그림·잔디·점수 추이·터치 영역 예외), CLAUDE.md(`chat` 스트리밍·`timing.ts`·`stream.ts`, Frontend 테스트), LOCAL_DEV, 로드맵(C·3단계 상태), History(Task별 기록과 리뷰 결과, 측정 결과).
-- [ ] **Step 5: 계획 범위 최종 리뷰** — task-reviewer와 code-reviewer에게 같은 diff(`develop..feature/dashboard`)를 동시에 맡긴다. 지적은 한 번에 고치고 범위 재리뷰한다.
+- [ ] **Step 5: 계획 범위 최종 리뷰** — task-reviewer와 code-reviewer에게 같은 diff(`develop..feature/dashboard_chat_speed`)를 동시에 맡긴다. 지적은 한 번에 고치고 범위 재리뷰한다.
 - [ ] **Step 6: 커밋** — `docs: 채팅 속도·대시보드 문서 반영`

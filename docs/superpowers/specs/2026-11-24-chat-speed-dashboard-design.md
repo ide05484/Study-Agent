@@ -1,7 +1,7 @@
 # 채팅 답변 속도 + 대시보드 연결 설계
 
 - 날짜: 2026-11-24
-- 브랜치: `feature/dashboard` (`develop`에서, fix/chat 병합 뒤)
+- 브랜치: `feature/dashboard_chat_speed` (2026-12-01 `feature/dashboard`에서 이름 변경, `develop`에서, fix/chat 병합 뒤)
 - 로드맵: 따로 뺀 채팅 작업 C(답변 속도) + 3단계 대시보드 연결
 - 관련: [SERVICE_FLOW](../../../SERVICE_FLOW.md), [DESIGN 대시보드](../../../DESIGN.md#2-현재-공부상태-대시보드), [로드맵](../plans/2026-10-27-roadmap.md)
 
