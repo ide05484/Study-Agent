@@ -4,7 +4,7 @@
 // 잘 맞은 방법은 study_tips로 저장하고 코치 말투로 답한다.
 // 질문 답변에는 필요한 공부법(study_methods)과 잘 맞은 방법을 넣는다.
 // 사용법·순공시간만·하루 상한은 답변 호출 없이 정해진 문구로 답한다. 학습 기록으로는 계획을 다시 나누지 않는다.
-// 교재 추가는 정해진 문구로 되묻고 확인 칩(응/아니)을 받은 뒤에만 books에 저장하며, 저장하면 바로 계획을 다시 나눈다(_shared/replan.ts).
+// 교재 추가는 정해진 문구로 되묻고 확인 칩(응/아니)을 받은 뒤에만 books에 저장하며(목표일을 함께 말했으면 그 회독 목표일도 함께), 저장하면 바로 계획을 다시 나눈다(_shared/replan.ts).
 // 교재 하나의 목표 완독일도 같은 식으로 되묻고 확인 칩을 받은 뒤에만 books.round_targets에 저장하고, 그 교재만 내일부터 다시 나눈다(bookTarget.ts).
 // 공부를 마치려는 말에는 답 끝에 마무리 질문과 칩을 붙이고, 그 칩은 정해진 문구로 답한다(wrapUp.ts).
 // 답을 기다리는 동안 연달아 보낸 글은 처리 안 한 메시지로 묶어 한 번에 분석하고, 더 새 글이 온 요청은 저장·답변 없이 끝낸다(superseded).
@@ -39,18 +39,16 @@ import {
   type PendingDraft,
 } from "./analysisPrompt.ts";
 import {
-  askText,
   type BookAddAction,
+  bookAddEdit,
+  bookAddReply,
   completeDraft,
   confirmAnswer,
-  confirmText,
-  EDIT_TEXT,
   EMPTY_DRAFT,
-  isDuplicateTitle,
-  mergeDraft,
-  missingFields,
+  roundTargetsFor,
   savedText,
   type SaveOutcome,
+  targetRoundsFor,
 } from "./bookDraft.ts";
 import {
   type BookTargetAction,
@@ -745,10 +743,13 @@ async function answerConfirm(p: {
     }
   } else if (fresh && pending?.kind === "book_add" && complete) {
     if (p.answer === "no") {
-      text = EDIT_TEXT;
-      action = { kind: "book_add", step: "edit", draft: pending.draft };
+      ({ text, action } = bookAddEdit(pending));
     } else {
-      const book = await insertBook(sb, userId, complete);
+      const target = pending.target ?? null;
+      const book = await insertBook(sb, userId, {
+        ...complete,
+        target_rounds: targetRoundsFor(complete, target),
+      }, roundTargetsFor(target));
       // 교재는 남기고 재분배 실패는 화면이 다시 시도하게 알린다
       let result: ReplanResult | null = null;
       try {
@@ -778,7 +779,7 @@ async function answerConfirm(p: {
         };
         planChanged = true;
       }
-      text = savedText(complete, outcome);
+      text = savedText(complete, outcome, target);
     }
   } else if (fresh && pending?.kind === "book_target") {
     if (p.answer === "no") {
@@ -897,7 +898,7 @@ function targetReplyAction(reply: TargetReply): ChatAction {
         kind: "book_add",
         step: "ask",
         draft: EMPTY_DRAFT,
-        target: { round: reply.target.round ?? 1, date: reply.target.date },
+        target: reply.target,
       };
   }
 }
@@ -961,25 +962,14 @@ async function buildReply(p: {
   }
   if (intent === "usage") return fixed(USAGE_GUIDE);
   if (intent === "book_add") {
-    // 받아 둔 초안에 이번 말을 합치고, 빠진 게 있으면 묻고 다 있으면 확인 칩을 띄운다
-    const draft = mergeDraft(
-      p.pending?.kind === "book_add" ? p.pending.draft : EMPTY_DRAFT,
+    // 받아 둔 초안에 이번 말을 합치고, 빠진 게 있으면 묻고 다 있으면 확인 칩을 띄운다.
+    // 받아 둔 목표일(target)은 bookAddReply가 이어 간다
+    const { text, action } = bookAddReply(
+      p.pending?.kind === "book_add" ? p.pending : null,
       p.analysis.book,
+      p.books,
     );
-    const missing = missingFields(draft);
-    const complete = missing.length === 0 ? completeDraft(draft) : null;
-    if (!complete) {
-      return fixed(askText(draft, missing), {
-        kind: "book_add",
-        step: "ask",
-        draft,
-      });
-    }
-    return fixed(confirmText(complete, isDuplicateTitle(complete, p.books)), {
-      kind: "book_add",
-      step: "confirm",
-      draft,
-    });
+    return fixed(text, action);
   }
   if (intent === "book_target") {
     // target은 이 의도일 때만 읽는다(다른 의도로 잡힌 말에 섞여 있어도 저장하지 않는다).

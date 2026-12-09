@@ -12,9 +12,10 @@ export interface BookDraft {
   target_rounds: number
 }
 
-// 교재를 추가하면서 함께 정한 회독 목표일 (백엔드 chat/bookDraft.ts의 BookAddTarget과 같은 모양)
+// 교재를 추가하면서 함께 정한 회독 목표일 (백엔드 chat/bookDraft.ts의 BookAddTarget과 같은 모양).
+// round가 null이면 회독을 말하지 않은 것이라 1회독 목표일로 본다
 export interface BookAddTarget {
-  round: number
+  round: number | null
   date: string
 }
 

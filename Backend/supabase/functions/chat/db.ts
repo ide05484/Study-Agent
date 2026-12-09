@@ -301,11 +301,13 @@ export async function setMessageSubject(
   fail(error);
 }
 
-// 채팅으로 추가하는 교재. 나머지는 처음부터 시작하는 기본값이다
+// 채팅으로 추가하는 교재. 나머지는 처음부터 시작하는 기본값이다.
+// roundTargets의 길이는 d.target_rounds 이하여야 한다(books의 check 제약)
 export async function insertBook(
   sb: Client,
   userId: string,
   d: CompleteDraft,
+  roundTargets: (string | null)[],
 ): Promise<{ id: string }> {
   const { data, error } = await sb
     .from("books")
@@ -319,7 +321,7 @@ export async function insertBook(
       current_round: 1,
       current_unit: 0,
       daily_amount: null,
-      round_targets: [],
+      round_targets: roundTargets,
     })
     .select("id")
     .single();
