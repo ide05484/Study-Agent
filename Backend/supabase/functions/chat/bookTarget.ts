@@ -90,14 +90,19 @@ export function mergeTarget(
 ): BookTargetDraft {
   if (!patch) return { ...base };
   // 다른 교재를 통째로 말하면(제목이 바뀌고 총 분량도 함께, 또는 다른 book_id) 교재 칸은 비운다.
-  // 회독·날짜는 교재와 상관없이 말한 것이라 남긴다. 제목만 바뀌면 제목 고치기로 본다
-  const otherTitle = patch.title !== null && base.title !== null &&
-    patch.title !== base.title && patch.total_units !== null;
+  // 회독·날짜는 교재와 상관없이 말한 것이라 남긴다.
+  // 제목만 바뀌면 총 분량은 남기되, 옛 book_id가 새 제목을 이기지 않게 book_id는 비운다
+  const titleChanged = patch.title !== null && base.title !== null &&
+    patch.title !== base.title;
+  const otherTitle = titleChanged && patch.total_units !== null;
   const otherId = patch.book_id !== null && base.book_id !== null &&
     patch.book_id !== base.book_id;
-  const from = otherTitle || otherId
-    ? { ...base, book_id: null, title: null, total_units: null }
-    : base;
+  let from = base;
+  if (otherTitle || otherId) {
+    from = { ...base, book_id: null, title: null, total_units: null };
+  } else if (titleChanged) {
+    from = { ...base, book_id: null };
+  }
   return {
     book_id: patch.book_id ?? from.book_id,
     title: patch.title ?? from.title,
@@ -201,10 +206,11 @@ export function checkTargetDate(
     }
     break;
   }
-  // 처음 채운 뒤 회독 목표일보다 늦으면 안 된다
+  // 처음 채운 뒤 회독 목표일보다 늦으면 안 된다. 이미 지난 목표일은 없는 것으로 본다
+  // (계획도 지난 목표일은 오늘 기준으로 다시 잡는다)
   for (let i = round; i < targets.length; i++) {
     const later = targets[i];
-    if (!later) continue;
+    if (!later || later <= today) continue;
     if (date > later) return { kind: "after_round", round: i + 1, date: later };
     break;
   }

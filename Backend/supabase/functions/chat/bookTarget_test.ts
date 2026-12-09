@@ -83,10 +83,24 @@ Deno.test("mergeTarget: 말한 항목만 덮고 다른 교재를 말하면 초�
       date: "2026-12-31",
     },
   );
-  // 제목만 바뀌면 제목 고치기라 총 분량은 그대로
+  // 제목만 바뀌면 총 분량은 그대로지만, 옛 book_id가 새 제목을 이기지 않게 book_id는 비운다
   assertEquals(
     mergeTarget(base, { ...NULL_PATCH, title: "보건행정 요약서" }),
-    { ...base, title: "보건행정 요약서" },
+    { ...base, book_id: null, title: "보건행정 요약서" },
+  );
+  // 새 book_id를 함께 말하면 그 값을 쓴다
+  assertEquals(
+    mergeTarget(base, {
+      ...NULL_PATCH,
+      book_id: "b2",
+      title: "보건행정 요약서",
+    }).book_id,
+    "b2",
+  );
+  // 같은 제목을 다시 말하면 book_id를 비우지 않는다
+  assertEquals(
+    mergeTarget(base, { ...NULL_PATCH, title: "보건행정 기본서" }),
+    base,
   );
 });
 
@@ -266,6 +280,26 @@ Deno.test("checkTargetDate: 뒤 회독 목표일보다 늦으면 after_round", (
   );
   assertEquals(
     checkTargetDate(book, 1, "2027-01-20", "2026-12-09", null),
+    null,
+  );
+});
+
+Deno.test("checkTargetDate: 이미 지난 뒤 회독 목표일은 없는 것으로 본다", () => {
+  const book = makeBook({
+    target_rounds: 2,
+    round_targets: [null, "2026-11-30"],
+  });
+  assertEquals(
+    checkTargetDate(book, 1, "2026-12-20", "2026-12-09", null),
+    null,
+  );
+  // 오늘인 목표일도 지난 것으로 본다
+  const todayTarget = makeBook({
+    target_rounds: 2,
+    round_targets: [null, "2026-12-09"],
+  });
+  assertEquals(
+    checkTargetDate(todayTarget, 1, "2026-12-20", "2026-12-09", null),
     null,
   );
 });
