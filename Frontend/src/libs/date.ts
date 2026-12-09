@@ -26,7 +26,7 @@ export function studyDayKey(date: Date | string): string {
   return toDateKey(new Date(time - DAY_START_MS))
 }
 
-// 오늘 = 공부 날짜. 오늘의 분량·이월·채팅방이 모두 이 값을 쓴다
+// 오늘 = 공부 날짜. 오늘의 분량·채팅방이 모두 이 값을 쓴다
 export function todayKey(): string {
   return studyDayKey(new Date())
 }

@@ -728,7 +728,7 @@ async function answerConfirm(p: {
       // 교재는 남기고 재분배 실패는 화면이 다시 시도하게 알린다
       let result: ReplanResult | null = null;
       try {
-        result = await replan(sb);
+        result = await replan(sb, userId);
       } catch (e) {
         console.error(JSON.stringify({ call: "replan", error: String(e) }));
       }

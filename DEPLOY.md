@@ -28,13 +28,16 @@ main에 병합(PR 또는 merge 후 push)
    - **Project ref**: 프로젝트 URL `https://<ref>.supabase.co`의 `<ref>`
    - **Project URL / Publishable key**: Project Settings → API Keys
    - **Access token**: 우측 상단 계정 → Account preferences → Access Tokens에서 생성
-3. Edge Function 비밀 값을 등록한다. `Backend/`에서 1회 실행한다.
+3. Edge Function 비밀 값을 등록한다. `Backend/`에서 1회 실행한다. 운영용 `DAWN_REPLAN_SECRET`은 개발용과 다른 무작위 값으로 새로 만들어 쓴다.
    ```bash
    npx supabase login
    npx supabase link --project-ref <ref>
    npx supabase secrets set --env-file supabase/functions/.env
    npx supabase link --project-ref <개발용 ref>   # 끝나면 CLI 연결을 개발 프로젝트로 되돌린다
    ```
+4. **(필수) 새벽 재분배 Vault 값 두 개를 넣는다.** 운영 프로젝트에 연결한 상태에서 `dawn_replan_url`(`https://<운영 ref>.supabase.co/functions/v1/dawn-replan`)과 `dawn_replan_secret`(위 운영용 `DAWN_REPLAN_SECRET`과 같은 값)을 넣는다. 넣는 방법과 확인 명령은 [LOCAL_DEV.md](LOCAL_DEV.md) 1장 5번과 같다.
+
+   빠지면 어떻게 되는지: 예약은 매시간 돌지만 Vault 값을 못 찾아 **아무것도 호출하지 않는다**. 앱을 열 때 하던 이월은 이미 없앴으므로, 지난 날 못 끝낸 분량이 남은 날로 넘어가지 않고 계획이 과거에 멈춘 채로 보인다. 함수 비밀 값(`DAWN_REPLAN_SECRET`)만 빠지면 호출은 가지만 모든 요청이 401이 되어 결과가 같다. 두 값이 서로 다르면 역시 401이다. 첫 배포 뒤 다음 날 `cron.job_run_details`와 함수 로그의 `{"call":"dawn_replan",…}` 줄로 한 번 확인한다.
 
 ### 2. GitHub 저장소 Secrets
 

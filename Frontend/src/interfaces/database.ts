@@ -54,6 +54,7 @@ export type Database = {
           unit: Database["public"]["Enums"]["book_unit"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           current_round?: number
@@ -95,6 +96,7 @@ export type Database = {
           subject: Database["public"]["Enums"]["subject"] | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           action?: Json | null
           content: string
@@ -129,6 +131,7 @@ export type Database = {
           task_date: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           book_id: string
           created_at?: string
@@ -173,6 +176,7 @@ export type Database = {
           title: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           achieved_at?: string | null
           created_at?: string
@@ -204,6 +208,7 @@ export type Database = {
           subject: Database["public"]["Enums"]["subject"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           mock_exam_id: string
           score: number
@@ -235,6 +240,7 @@ export type Database = {
           taken_on: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -259,17 +265,20 @@ export type Database = {
           display_name: string | null
           exam_date: string | null
           id: string
+          last_replanned_on: string | null
           notify_channel: Database["public"]["Enums"]["notify_channel"]
           notify_time: string
           target_total_score: number | null
           timezone: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           display_name?: string | null
           exam_date?: string | null
           id: string
+          last_replanned_on?: string | null
           notify_channel?: Database["public"]["Enums"]["notify_channel"]
           notify_time?: string
           target_total_score?: number | null
@@ -281,6 +290,7 @@ export type Database = {
           display_name?: string | null
           exam_date?: string | null
           id?: string
+          last_replanned_on?: string | null
           notify_channel?: Database["public"]["Enums"]["notify_channel"]
           notify_time?: string
           target_total_score?: number | null
@@ -298,6 +308,7 @@ export type Database = {
           p256dh: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           auth: string
           created_at?: string
@@ -330,6 +341,7 @@ export type Database = {
           subject: Database["public"]["Enums"]["subject"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           book_id?: string | null
           created_at?: string
@@ -376,21 +388,22 @@ export type Database = {
       study_methods: {
         Row: {
           heading: string
-          items: Json
+          items: NonNullable<Json>
           kind: string
           position: number
           topic: string
         }
+        ComputedFields: never
         Insert: {
           heading: string
-          items: Json
+          items: NonNullable<Json>
           kind: string
           position: number
           topic: string
         }
         Update: {
           heading?: string
-          items?: Json
+          items?: NonNullable<Json>
           kind?: string
           position?: number
           topic?: string
@@ -405,6 +418,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           minutes: number
@@ -430,6 +444,7 @@ export type Database = {
           subject: Database["public"]["Enums"]["subject"] | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           content: string
           created_at?: string
@@ -484,6 +499,10 @@ export type Database = {
       }
       replace_daily_tasks: {
         Args: { p_from: string; p_tasks: Json }
+        Returns: number
+      }
+      replace_daily_tasks_for_user: {
+        Args: { p_from: string; p_tasks: Json; p_user_id: string }
         Returns: number
       }
       report_progress: {
