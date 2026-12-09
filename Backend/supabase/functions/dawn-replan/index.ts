@@ -9,6 +9,9 @@ import { replan } from "../_shared/replan.ts";
 import { type ReplanCandidate, runDawnReplan } from "./run.ts";
 import { secretMatches } from "./secret.ts";
 
+// Supabase API의 기본 최대 줄 수
+const MAX_PROFILE_ROWS = 1000;
+
 export default {
   // 비밀 값으로 직접 확인하므로 withSupabase의 인증은 끈다
   fetch: withSupabase({ auth: "none" }, async (req, ctx) => {
@@ -25,6 +28,14 @@ export default {
     if (error) {
       console.error(error.message);
       return Response.json({ error: "profiles_failed" }, { status: 500 });
+    }
+
+    // PostgREST 기본 max-rows(1000)에 걸려 잘렸을 수 있다. 분할 조회는 아직 하지 않고 알리기만 한다
+    if (data.length >= MAX_PROFILE_ROWS) {
+      console.warn(JSON.stringify({
+        call: "dawn_replan_truncated",
+        rows: data.length,
+      }));
     }
 
     const summary = await runDawnReplan(
