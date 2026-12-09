@@ -281,9 +281,9 @@ export function targetAskText(
     case "round_next":
       return `「${reason.book.title}」 ${
         reason.round - 1
-      }회독은 이미 끝났어요.\n\n${reason.round}회독 목표일로 정할까요?`;
+      }회독은 이미 끝났으니 ${reason.round}회독 목표일로 볼게요.`;
     case "round_past":
-      return `${reason.said}회독은 이미 지났어요.\n\n${reason.suggest}회독 목표일로 정할까요?`;
+      return `${reason.said}회독은 이미 지났으니 ${reason.suggest}회독 목표일로 볼게요.`;
     case "date_problem":
       return problemText(reason.problem);
   }
@@ -418,50 +418,61 @@ export function planTargetReply(
   const { book } = match;
   const known: BookTargetDraft = { ...draft, book_id: book.id };
   const pick = pickRound(book, known);
-  // 제안한 회독을 초안에 둬 "응"만 답해도 이어지게 한다
-  if (pick.kind === "confirm_next") {
-    return ask({ ...known, round: pick.round }, {
-      kind: "round_next",
-      book,
-      round: pick.round,
-    });
-  }
-  if (pick.kind === "past") {
-    return ask({ ...known, round: pick.suggest }, {
+  // 지금 회독이 끝났거나 지난 회독을 말했으면 되묻지 않고 제안한 회독으로 이어 가되, 왜 그 회독인지를 먼저 말한다.
+  // 자유 글 "응/아니"는 분석이 target 없이 돌려줘 긍정과 부정을 가를 수 없으므로, 답은 확인 칩 한 곳에서만 받는다
+  const round = pick.kind === "past" ? pick.suggest : pick.round;
+  const raiseRounds = pick.kind === "ok"
+    ? pick.raiseRounds
+    : raise(book, round);
+  const notice = pick.kind === "confirm_next"
+    ? targetAskText(known, { kind: "round_next", book, round })
+    : pick.kind === "past"
+    ? targetAskText(known, {
       kind: "round_past",
       said: pick.said,
       suggest: pick.suggest,
-    });
-  }
+    })
+    : null;
+  const withNotice = (text: string): string =>
+    notice === null ? text : `${notice}\n\n${text}`;
+
   const date = known.date;
   if (date === null) {
     // 문구에는 말한 이름이 아니라 교재의 제목을 쓴다(초안의 제목은 말한 그대로 둔다)
     return {
       kind: "ask",
-      text: targetAskText({ ...known, title: book.title }, { kind: "date" }),
+      text: withNotice(
+        targetAskText({ ...known, title: book.title }, { kind: "date" }),
+      ),
       draft: known,
     };
   }
-  const problem = checkTargetDate(book, pick.round, date, today, examDate);
+  const problem = checkTargetDate(book, round, date, today, examDate);
   if (problem) {
-    return ask({ ...known, date: null }, { kind: "date_problem", problem });
+    return {
+      kind: "ask",
+      text: withNotice(targetAskText(known, { kind: "date_problem", problem })),
+      draft: { ...known, date: null },
+    };
   }
-  const amount = dailyAmount(book, pick.round, date, today);
+  const amount = dailyAmount(book, round, date, today);
   return {
     kind: "confirm",
-    text: targetConfirmText(
-      book,
-      pick.round,
-      date,
-      amount,
-      isTight(book, amount),
-      pick.raiseRounds,
+    text: withNotice(
+      targetConfirmText(
+        book,
+        round,
+        date,
+        amount,
+        isTight(book, amount),
+        raiseRounds,
+      ),
     ),
-    draft: { ...known, round: pick.round },
+    draft: { ...known, round },
     book,
-    round: pick.round,
+    round,
     date,
-    raiseRounds: pick.raiseRounds,
+    raiseRounds,
   };
 }
 

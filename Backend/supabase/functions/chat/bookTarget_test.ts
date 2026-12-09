@@ -632,7 +632,7 @@ Deno.test("planTargetReply: 날짜가 범위 밖이면 이유를 말하고 다�
   }
 });
 
-Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 끝냈으면 다음 회독인지 확인한다", () => {
+Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 끝냈고 날짜가 있으면 곧장 다음 회독 confirm", () => {
   const book = makeBook({ current_unit: 60, target_rounds: 2 });
   const r = planTargetReply(
     [book],
@@ -640,18 +640,57 @@ Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 끝냈�
     TODAY,
     EXAM,
   );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.round, 2);
+  assertEquals(r.draft.round, 2);
+  assertEquals(r.raiseRounds, null);
+  // 왜 그 회독인지를 먼저 말하고, 확인 문구가 이어진다
+  assertStringIncludes(r.text, "1회독은 이미 끝났으니 2회독 목표일로 볼게요");
+  assertStringIncludes(r.text, "이렇게 정할까요?");
+  assertStringIncludes(r.text, "2회독을 12월 31일까지");
+});
+
+Deno.test("planTargetReply: 지금 회독을 끝냈는데 날짜가 없으면 다음 회독임을 밝히고 날짜를 묻는다", () => {
+  const book = makeBook({ current_unit: 60, target_rounds: 2 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서" }),
+    TODAY,
+    EXAM,
+  );
   assertEquals(r.kind, "ask");
   if (r.kind !== "ask") return;
-  assertStringIncludes(r.text, "1회독은 이미 끝났어요");
-  assertStringIncludes(r.text, "2회독 목표일로 정할까요");
-  // 응이라고만 답해도 이어지도록 제안한 회독을 초안에 둔다
-  assertEquals(r.draft.round, 2);
-  const next = planTargetReply([book], r.draft, TODAY, EXAM);
+  assertStringIncludes(r.text, "1회독은 이미 끝났으니 2회독 목표일로 볼게요");
+  assertStringIncludes(r.text, "언제까지");
+  // 초안의 회독은 말한 그대로 두고, 다음 말에서 같은 규칙으로 이어 간다
+  assertEquals(r.draft.round, null);
+  const next = planTargetReply(
+    [book],
+    { ...r.draft, date: "2026-12-31" },
+    TODAY,
+    EXAM,
+  );
   assertEquals(next.kind, "confirm");
   if (next.kind === "confirm") assertEquals(next.round, 2);
 });
 
-Deno.test("planTargetReply: 이미 지난 회독을 말하면 다음으로 제안한다", () => {
+Deno.test("planTargetReply: 다음 회독이 목표 회독 수를 넘으면 올리는 줄이 붙는다", () => {
+  const book = makeBook({ current_unit: 60, target_rounds: 1 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.round, 2);
+  assertEquals(r.raiseRounds, 2);
+  assertStringIncludes(r.text, "목표 회독을 2회독으로 올려요");
+});
+
+Deno.test("planTargetReply: 이미 지난 회독을 말하고 날짜가 있으면 곧장 다음 회독 confirm", () => {
   const book = makeBook({
     current_round: 2,
     current_unit: 5,
@@ -663,10 +702,47 @@ Deno.test("planTargetReply: 이미 지난 회독을 말하면 다음으로 제�
     TODAY,
     EXAM,
   );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.round, 2);
+  assertEquals(r.draft.round, 2);
+  assertStringIncludes(r.text, "1회독은 이미 지났으니 2회독 목표일로 볼게요");
+  assertStringIncludes(r.text, "2회독을 12월 31일까지");
+});
+
+Deno.test("planTargetReply: 이미 지난 회독을 말했는데 날짜가 없으면 다음 회독임을 밝히고 날짜를 묻는다", () => {
+  const book = makeBook({
+    current_round: 2,
+    current_unit: 5,
+    target_rounds: 3,
+  });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", round: 1 }),
+    TODAY,
+    EXAM,
+  );
   assertEquals(r.kind, "ask");
   if (r.kind !== "ask") return;
-  assertStringIncludes(r.text, "1회독은 이미 지났어요");
-  assertEquals(r.draft.round, 2);
+  assertStringIncludes(r.text, "1회독은 이미 지났으니 2회독 목표일로 볼게요");
+  assertStringIncludes(r.text, "언제까지");
+  // 지난 회독을 말한 그대로 두어 다음 말에서도 같은 알림이 붙는다
+  assertEquals(r.draft.round, 1);
+});
+
+Deno.test("planTargetReply: 회독을 정한 뒤 날짜가 범위 밖이어도 그 회독임을 밝힌다", () => {
+  const book = makeBook({ current_unit: 60, target_rounds: 2 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-09" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "ask");
+  if (r.kind !== "ask") return;
+  assertStringIncludes(r.text, "2회독 목표일로 볼게요");
+  assertStringIncludes(r.text, "내일부터");
+  assertEquals(r.draft.date, null);
 });
 
 Deno.test("nextRoundTargets: 빈 배열에 3회독 목표일을 넣으면 [null, null, date]", () => {
