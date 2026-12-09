@@ -446,3 +446,11 @@ entrypoint = "./functions/plan-generator/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/plan-generator/*.html" ]
+
+[functions.dawn-replan]
+enabled = true
+# pg_cron이 사용자 JWT 없이 부른다. 함수가 x-dawn-replan-secret 헤더의 비밀 값(DAWN_REPLAN_SECRET)으로 직접 확인하고,
+# 비밀 값이 비었거나 틀리면 DB를 읽지 않고 401로 거절한다.
+verify_jwt = false
+import_map = "./functions/dawn-replan/deno.json"
+entrypoint = "./functions/dawn-replan/index.ts"
