@@ -10,6 +10,7 @@ import {
 } from '../api/chat.ts'
 import { regeneratePlan } from '../api/plan.ts'
 import { fetchProfile } from '../api/profile.ts'
+import { fetchDailyTasks } from '../api/study.ts'
 import type { ChatMessage, ChatResponse } from '../interfaces/chat.ts'
 import { addDelta, hasReplyAfter, mergeReloaded, pendingUserId, visibleStreamText } from '../libs/chatStream.ts'
 import { todayKey } from '../libs/date.ts'
@@ -77,10 +78,17 @@ export function useChat(date: string, readOnly: boolean): ChatState {
 
   useEffect(() => {
     let ignore = false
-    // 오늘 채팅방이면 첫 메시지에 쓸 시험일을 메시지와 함께 읽는다. 프로필을 못 읽으면 첫 메시지 없이 고정 문구다
+    // 오늘 채팅방이면 첫 메시지에 쓸 시험일과 오늘 분량 여부를 메시지와 함께 읽는다. 프로필을 못 읽으면 첫 메시지 없이 고정 문구다
     const profile = readOnly ? Promise.resolve(null) : fetchProfile().catch(() => null)
-    Promise.all([fetchChatMessages(date), profile])
-      .then(([history, me]) => {
+    // 오늘 분량을 못 읽으면 없는 것으로 보고 안내만 뺀다(첫 메시지는 막지 않는다)
+    const hasTasksToday = readOnly
+      ? Promise.resolve(false)
+      : fetchDailyTasks(date, date).then(
+          (tasks) => tasks.length > 0,
+          () => false,
+        )
+    Promise.all([fetchChatMessages(date), profile, hasTasksToday])
+      .then(([history, me, hasTasks]) => {
         if (ignore) return
         // 메시지가 이미 있는 날에는 첫 메시지를 만들지 않는다
         if (readOnly || history.length > 0 || !me) {
@@ -89,7 +97,7 @@ export function useChat(date: string, readOnly: boolean): ChatState {
           return
         }
         // 첫 메시지는 바로 보이고, 저장은 뒤에서 한다. 저장이 끝날 때까지만 보내기를 막는다(첫 메시지가 사용자 글보다 앞에 오게)
-        const { content, action } = welcomeText(date, me.exam_date)
+        const { content, action } = welcomeText(date, me.exam_date, hasTasks)
         const first: ChatMessage = {
           id: LOCAL_WELCOME_ID,
           role: 'assistant',
