@@ -91,18 +91,15 @@ export function mergeTarget(
   if (!patch) return { ...base };
   // 다른 교재를 통째로 말하면(제목이 바뀌고 총 분량도 함께, 또는 다른 book_id) 교재 칸은 비운다.
   // 회독·날짜는 교재와 상관없이 말한 것이라 남긴다.
-  // 제목만 바뀌면 총 분량은 남기되, 옛 book_id가 새 제목을 이기지 않게 book_id는 비운다
+  // 제목이 바뀌었거나 다른 book_id를 말하면 교재 지목을 다시 한 것이라 교재 칸을 모두 비운다.
+  // 옛 book_id나 총 분량이 남아 있으면 matchBook이 옛 교재를 고를 수 있다
   const titleChanged = patch.title !== null && base.title !== null &&
     patch.title !== base.title;
-  const otherTitle = titleChanged && patch.total_units !== null;
   const otherId = patch.book_id !== null && base.book_id !== null &&
     patch.book_id !== base.book_id;
-  let from = base;
-  if (otherTitle || otherId) {
-    from = { ...base, book_id: null, title: null, total_units: null };
-  } else if (titleChanged) {
-    from = { ...base, book_id: null };
-  }
+  const from = titleChanged || otherId
+    ? { ...base, book_id: null, title: null, total_units: null }
+    : base;
   return {
     book_id: patch.book_id ?? from.book_id,
     title: patch.title ?? from.title,

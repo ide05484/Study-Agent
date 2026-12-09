@@ -83,10 +83,15 @@ Deno.test("mergeTarget: 말한 항목만 덮고 다른 교재를 말하면 초�
       date: "2026-12-31",
     },
   );
-  // 제목만 바뀌면 총 분량은 그대로지만, 옛 book_id가 새 제목을 이기지 않게 book_id는 비운다
+  // 제목만 바뀌면 옛 book_id와 총 분량이 새 제목을 이기지 않게 둘 다 비운다
   assertEquals(
     mergeTarget(base, { ...NULL_PATCH, title: "보건행정 요약서" }),
-    { ...base, book_id: null, title: "보건행정 요약서" },
+    {
+      ...base,
+      book_id: null,
+      title: "보건행정 요약서",
+      total_units: null,
+    },
   );
   // 새 book_id를 함께 말하면 그 값을 쓴다
   assertEquals(
