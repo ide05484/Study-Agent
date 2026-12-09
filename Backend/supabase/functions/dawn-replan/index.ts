@@ -26,7 +26,12 @@ export default {
       .from("profiles")
       .select("id, timezone, last_replanned_on");
     if (error) {
-      console.error(error.message);
+      console.error(
+        JSON.stringify({
+          call: "dawn_replan_profiles_error",
+          error: error.message,
+        }),
+      );
       return Response.json({ error: "profiles_failed" }, { status: 500 });
     }
 
@@ -35,6 +40,8 @@ export default {
       console.warn(JSON.stringify({
         call: "dawn_replan_truncated",
         rows: data.length,
+        // 1000줄에서 잘렸다면 나머지 사용자는 이 실행에서 처리되지 않는다
+        note: "처리되지 않은 사용자가 있을 수 있음",
       }));
     }
 
@@ -54,7 +61,10 @@ export default {
         },
         // 사용자 id·교재 이름이 섞이지 않도록 오류 문구만 남긴다
         onError: (e) =>
-          console.error(e instanceof Error ? e.message : String(e)),
+          console.error(JSON.stringify({
+            call: "dawn_replan_error",
+            error: e instanceof Error ? e.message : String(e),
+          })),
       },
     );
 

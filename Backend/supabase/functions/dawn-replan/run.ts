@@ -3,11 +3,14 @@
 import { studyDayKey } from "../_shared/date.ts";
 import { isDawnReplanDue } from "./due.ts";
 
-export interface ReplanCandidate {
+// profiles에서 읽는 컬럼
+interface ProfileRow {
   id: string;
   timezone: string;
   last_replanned_on: string | null;
 }
+
+export type ReplanCandidate = ProfileRow;
 
 export interface DawnSummary {
   due: number;

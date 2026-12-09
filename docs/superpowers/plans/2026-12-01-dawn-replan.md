@@ -67,14 +67,14 @@
   - `public.replace_daily_tasks_for_user(p_user_id uuid, p_from date, p_tasks jsonb) returns integer`
   - `public.profiles.last_replanned_on date`
 
-- [ ] **Step 1:** `cd Backend; npx supabase migration new dawn_replan_user_replace`.
-- [ ] **Step 2:** 스키마 `private`를 만든다(`if not exists`). `public`·`anon`의 권한을 거두고 `authenticated`·`service_role`에 `usage`를 준다.
-- [ ] **Step 3:** `private.replace_daily_tasks_impl`을 만든다. `security invoker`, `set search_path = ''`. 본문은 지금 `replace_daily_tasks`에서 `auth.uid()` 확인을 뺀 것(잠금 → 지난 `pending`을 `skipped` → `p_from`부터 `pending` 삭제 → 삽입, 오늘 끝낸 교재의 `p_from` 줄 거르기)이고, `v_user_id`는 `p_user_id`, 교재 조인은 `b.id = t.book_id and b.user_id = p_user_id`다. 실행 권한은 `public`·`anon`에서 거두고 `authenticated`·`service_role`에 준다(RLS가 로그인 사용자를 본인 줄로 묶는다).
-- [ ] **Step 4:** `public.replace_daily_tasks`를 `create or replace`한다. `auth.uid()`가 null이면 지금과 같은 오류(`'로그인한 사용자만 계획을 바꿀 수 있어요.'`, `42501`), 아니면 내부 함수를 `auth.uid()`로 부른다. 권한 문(`revoke`·`grant`)은 지금과 같게 다시 적는다.
-- [ ] **Step 5:** `public.replace_daily_tasks_for_user`를 만든다. `p_user_id`가 null이면 `22023` 오류, 아니면 내부 함수를 부른다. `public`·`anon`·`authenticated`에서 실행 권한을 거두고 `service_role`에만 준다.
-- [ ] **Step 6:** `alter table public.profiles add column last_replanned_on date;`와 칸 설명(`새벽 재분배를 마친 공부 날짜. 배치만 쓴다`). 함수마다 `comment on function`.
-- [ ] **Step 7: 대조** — 지금 함수와 새 내부 함수를 줄 단위로 견줘 바뀐 곳이 위의 것뿐인지 확인해 보고서에 적는다. DB 반영은 Task 5에서 한다.
-- [ ] **Step 8: 커밋** — `feat: 서버가 사용자별로 계획을 교체하는 DB 함수`
+- [x] **Step 1:** `cd Backend; npx supabase migration new dawn_replan_user_replace`.
+- [x] **Step 2:** 스키마 `private`를 만든다(`if not exists`). `public`·`anon`의 권한을 거두고 `authenticated`·`service_role`에 `usage`를 준다.
+- [x] **Step 3:** `private.replace_daily_tasks_impl`을 만든다. `security invoker`, `set search_path = ''`. 본문은 지금 `replace_daily_tasks`에서 `auth.uid()` 확인을 뺀 것(잠금 → 지난 `pending`을 `skipped` → `p_from`부터 `pending` 삭제 → 삽입, 오늘 끝낸 교재의 `p_from` 줄 거르기)이고, `v_user_id`는 `p_user_id`, 교재 조인은 `b.id = t.book_id and b.user_id = p_user_id`다. 실행 권한은 `public`·`anon`에서 거두고 `authenticated`·`service_role`에 준다(RLS가 로그인 사용자를 본인 줄로 묶는다).
+- [x] **Step 4:** `public.replace_daily_tasks`를 `create or replace`한다. `auth.uid()`가 null이면 지금과 같은 오류(`'로그인한 사용자만 계획을 바꿀 수 있어요.'`, `42501`), 아니면 내부 함수를 `auth.uid()`로 부른다. 권한 문(`revoke`·`grant`)은 지금과 같게 다시 적는다.
+- [x] **Step 5:** `public.replace_daily_tasks_for_user`를 만든다. `p_user_id`가 null이면 `22023` 오류, 아니면 내부 함수를 부른다. `public`·`anon`·`authenticated`에서 실행 권한을 거두고 `service_role`에만 준다.
+- [x] **Step 6:** `alter table public.profiles add column last_replanned_on date;`와 칸 설명(`새벽 재분배를 마친 공부 날짜. 배치만 쓴다`). 함수마다 `comment on function`.
+- [x] **Step 7: 대조** — 지금 함수와 새 내부 함수를 줄 단위로 견줘 바뀐 곳이 위의 것뿐인지 확인해 보고서에 적는다. DB 반영은 Task 5에서 한다.
+- [x] **Step 8: 커밋** — `feat: 서버가 사용자별로 계획을 교체하는 DB 함수`
 
 ### Task 2: `replan`을 사용자 범위로
 
@@ -89,16 +89,16 @@
   - `replan(sb: SupabaseClient, userId: string, writer: ReplanWriter = "own"): Promise<ReplanResult>`
   - `"own"` → rpc `replace_daily_tasks` `{ p_from, p_tasks }`, `"service"` → rpc `replace_daily_tasks_for_user` `{ p_user_id: userId, p_from, p_tasks }`
 
-- [ ] **Step 1: 테스트** — `replan_test.ts`에 `from(table)` 체인(`select`·`eq`·`in`·`single`, await 가능)과 `rpc`를 흉내 내며 호출을 기록하는 작은 가짜 클라이언트를 둔다(`replan.ts`는 supabase-js를 타입으로만 가져와 테스트에서 불러올 수 있다). 시험일은 `studyDayKey(new Date(), "Asia/Seoul")` 기준으로 만들어 날짜가 지나도 깨지지 않게 한다.
+- [x] **Step 1: 테스트** — `replan_test.ts`에 `from(table)` 체인(`select`·`eq`·`in`·`single`, await 가능)과 `rpc`를 흉내 내며 호출을 기록하는 작은 가짜 클라이언트를 둔다(`replan.ts`는 supabase-js를 타입으로만 가져와 테스트에서 불러올 수 있다). 시험일은 `studyDayKey(new Date(), "Asia/Seoul")` 기준으로 만들어 날짜가 지나도 깨지지 않게 한다.
   - `replan: 모든 조회를 사용자로 거른다` — 시험이 3일 뒤(D-8 조회까지 일어남)일 때 `profiles` 조회에 `eq("id","user-a")`, `books` 1건과 `daily_tasks` 2건 조회에 모두 `eq("user_id","user-a")`.
   - `replan: service는 사용자 지정 함수로 교체한다` — rpc 이름이 `replace_daily_tasks_for_user`, 인자에 `p_user_id: "user-a"`.
   - `replan: own은 기존 함수로 교체한다` — rpc 이름이 `replace_daily_tasks`, 인자에 `p_user_id`가 없다.
   - `replan: 시험일이 없으면 빈 계획으로 교체하고 끝낸다` — `skipped: "no_exam_date"`, rpc `p_tasks: []`, `books`를 읽지 않는다.
-- [ ] **Step 2: 실패 확인** — `cd Backend; npm test` → `replan_test.ts` 실패.
-- [ ] **Step 3:** `replan`을 위 모양으로 바꾼다. 파일 머리 주석에 배치(서비스 권한)는 RLS가 없어 여기 필터가 유일한 경계라는 것을 적는다.
-- [ ] **Step 4:** `plan-generator`는 `ctx.userClaims?.id`를 넘기고 없으면 401(`{ error: "unauthorized" }`). `chat`의 `answerConfirm`은 `replan(sb, userId)`.
-- [ ] **Step 5: 확인** — `npm test` 전부 통과, `npx deno check --no-lock --config supabase/functions/chat/deno.json supabase/functions/chat/index.ts`, `npx deno check --no-lock --config supabase/functions/plan-generator/deno.json supabase/functions/plan-generator/index.ts` 오류 없음.
-- [ ] **Step 6: 커밋** — `refactor: replan이 사용자 id로 조회를 거르게`
+- [x] **Step 2: 실패 확인** — `cd Backend; npm test` → `replan_test.ts` 실패.
+- [x] **Step 3:** `replan`을 위 모양으로 바꾼다. 파일 머리 주석에 배치(서비스 권한)는 RLS가 없어 여기 필터가 유일한 경계라는 것을 적는다.
+- [x] **Step 4:** `plan-generator`는 `ctx.userClaims?.id`를 넘기고 없으면 401(`{ error: "unauthorized" }`). `chat`의 `answerConfirm`은 `replan(sb, userId)`.
+- [x] **Step 5: 확인** — `npm test` 전부 통과, `npx deno check --no-lock --config supabase/functions/chat/deno.json supabase/functions/chat/index.ts`, `npx deno check --no-lock --config supabase/functions/plan-generator/deno.json supabase/functions/plan-generator/index.ts` 오류 없음.
+- [x] **Step 6: 커밋** — `refactor: replan이 사용자 id로 조회를 거르게`
 
 ### Task 3: `dawn-replan` 함수와 예약
 
@@ -116,24 +116,24 @@
   - `interface DawnSummary { due: number; ok: number; failed: number }`
   - `runDawnReplan(candidates: ReplanCandidate[], now: Date, deps: { replanUser(userId: string): Promise<void>; markDone(userId: string, studyDay: string): Promise<void>; onError(error: unknown): void }): Promise<DawnSummary>`
 
-- [ ] **Step 1: `due_test.ts`**
+- [x] **Step 1: `due_test.ts`**
   - 서울: `2026-12-02T01:59:59+09:00` false, `02:00:00+09:00` true, `03:59:59+09:00` true, `04:00:00+09:00` false.
   - 서울 `2026-12-02T03:10:00+09:00`: 마지막 날짜 `"2026-12-02"` false, `"2026-12-01"` true, `null` true.
   - `Asia/Kolkata`: `2026-12-01T20:10:00Z`(현지 01:40) false, `2026-12-01T21:10:00Z`(현지 02:40) true.
   - `America/New_York` 서머타임 시작일: `2027-03-14T07:10:00Z`(현지 03:10) true.
   - `"Nowhere/City"` → false(예외를 던지지 않음).
-- [ ] **Step 2: `secret_test.ts`** — 같으면 true. 다름, 길이 다름, `provided` null, `expected` undefined, 둘 다 `""`는 모두 false.
-- [ ] **Step 3: `run_test.ts`**
+- [x] **Step 2: `secret_test.ts`** — 같으면 true. 다름, 길이 다름, `provided` null, `expected` undefined, 둘 다 `""`는 모두 false.
+- [x] **Step 3: `run_test.ts`**
   - 때가 된 사용자만 `replanUser`를 부르고, 한 명씩 순서대로 부른다.
   - 셋 중 둘째의 `replanUser`가 던지면 셋째까지 진행하고 `{ due: 3, ok: 2, failed: 1 }`, 둘째는 `markDone`하지 않으며 `onError`가 한 번 불린다.
   - `markDone`이 던지면 그 사용자는 `failed`다.
   - `markDone`의 날짜는 그 사용자 시간대의 `studyDayKey(now, timezone)`다.
   - 때가 된 사용자가 없으면 `{ due: 0, ok: 0, failed: 0 }`.
-- [ ] **Step 4: 실패 확인** — `npm test`.
-- [ ] **Step 5:** `due.ts`·`secret.ts`·`run.ts`를 구현한다(supabase를 import하지 않는다). `due.ts`는 `Intl`의 시(`hourCycle: "h23"`)가 2 또는 3이고 `studyDayKey(now, timeZone)`가 `lastReplannedOn`보다 뒤인지 본다. `secretMatches`는 두 값의 SHA-256 요약을 전체 길이로 비교한다.
-- [ ] **Step 6:** `index.ts` — 순서: 비밀 값 확인(틀리면 401, DB 접근 없음) → `ctx.supabaseAdmin`으로 `profiles`의 `id, timezone, last_replanned_on` 조회(실패하면 500) → `runDawnReplan`(`replanUser`는 `replan(ctx.supabaseAdmin, id, "service")`, `markDone`은 그 `id`의 `last_replanned_on` 갱신이며 오류면 던짐, `onError`는 오류 문구만 `console.error`) → `console.log(JSON.stringify({ call: "dawn_replan", ...summary, ms }))` → 요약을 JSON으로 응답. 서비스 권한 클라이언트는 위 세 일에만 쓴다. `deno.json`의 imports는 `plan-generator`와 같다.
-- [ ] **Step 7:** `config.toml`에 `[functions.dawn-replan]`(`enabled = true`, `verify_jwt = false`, `import_map`, `entrypoint`)을 더하고 이유를 주석으로 적는다.
-- [ ] **Step 8:** `npx supabase migration new dawn_replan_schedule`에 아래를 적는다.
+- [x] **Step 4: 실패 확인** — `npm test`.
+- [x] **Step 5:** `due.ts`·`secret.ts`·`run.ts`를 구현한다(supabase를 import하지 않는다). `due.ts`는 `Intl`의 시(`hourCycle: "h23"`)가 2 또는 3이고 `studyDayKey(now, timeZone)`가 `lastReplannedOn`보다 뒤인지 본다. `secretMatches`는 두 값의 SHA-256 요약을 전체 길이로 비교한다.
+- [x] **Step 6:** `index.ts` — 순서: 비밀 값 확인(틀리면 401, DB 접근 없음) → `ctx.supabaseAdmin`으로 `profiles`의 `id, timezone, last_replanned_on` 조회(실패하면 500) → `runDawnReplan`(`replanUser`는 `replan(ctx.supabaseAdmin, id, "service")`, `markDone`은 그 `id`의 `last_replanned_on` 갱신이며 오류면 던짐, `onError`는 오류 문구만 `console.error`) → `console.log(JSON.stringify({ call: "dawn_replan", ...summary, ms }))` → 요약을 JSON으로 응답. 서비스 권한 클라이언트는 위 세 일에만 쓴다. `deno.json`의 imports는 `plan-generator`와 같다.
+- [x] **Step 7:** `config.toml`에 `[functions.dawn-replan]`(`enabled = true`, `verify_jwt = false`, `import_map`, `entrypoint`)을 더하고 이유를 주석으로 적는다.
+- [x] **Step 8:** `npx supabase migration new dawn_replan_schedule`에 아래를 적는다.
 
 ```sql
 -- 새벽 재분배 예약. 함수 주소와 비밀 값은 Vault에서 읽고, 둘 중 하나라도 없으면 아무것도 하지 않는다.
@@ -158,7 +158,7 @@ select cron.schedule(
 );
 ```
 
-- [ ] **Step 9: 확인·커밋** — `npm test`, `npx deno check --no-lock --config supabase/functions/dawn-replan/deno.json supabase/functions/dawn-replan/index.ts` → `feat: 새벽 재분배 함수와 예약`
+- [x] **Step 9: 확인·커밋** — `npm test`, `npx deno check --no-lock --config supabase/functions/dawn-replan/deno.json supabase/functions/dawn-replan/index.ts` → `feat: 새벽 재분배 함수와 예약`
 
 ### Task 4: 앱을 열 때 하던 이월 없애기 (Native)
 
@@ -166,28 +166,28 @@ select cron.schedule(
 - Delete: `Frontend/src/hooks/useCarryOver.ts`
 - Modify: `Frontend/src/components/layout/AppLayout.tsx`, `Frontend/src/api/study.ts`
 
-- [ ] **Step 1:** `useCarryOver.ts`를 지우고 `AppLayout`의 import·호출·주석, `api/study.ts`의 `hasMissedTasks`와 주석을 지운다. `useOverdueTargets`(지난 목표일 창)는 그대로 둔다.
-- [ ] **Step 2:** `Frontend/src`에서 `useCarryOver|hasMissedTasks`를 검색해 0건인지, "이월"을 말하는 주석(`libs/date.ts` 등)이 사실과 맞는지 확인한다.
-- [ ] **Step 3: 확인·커밋** — `npm test`, `npm run build`, `npm run lint`, `npm run format:check` → `refactor: 앱을 열 때 하던 이월 제거`
+- [x] **Step 1:** `useCarryOver.ts`를 지우고 `AppLayout`의 import·호출·주석, `api/study.ts`의 `hasMissedTasks`와 주석을 지운다. `useOverdueTargets`(지난 목표일 창)는 그대로 둔다.
+- [x] **Step 2:** `Frontend/src`에서 `useCarryOver|hasMissedTasks`를 검색해 0건인지, "이월"을 말하는 주석(`libs/date.ts` 등)이 사실과 맞는지 확인한다.
+- [x] **Step 3: 확인·커밋** — `npm test`, `npm run build`, `npm run lint`, `npm run format:check` → `refactor: 앱을 열 때 하던 이월 제거`
 
 ### Task 5: 개발 프로젝트 반영·확인·문서 (Native ☁️)
 
 **Files:** `Frontend/src/interfaces/database.ts`(생성), `SERVICE_FLOW.md`, `CLAUDE.md`, `LOCAL_DEV.md`, `DEPLOY.md`, `docs/superpowers/specs/2026-11-13-study-time-heatmap-design.md`(C1에 구현됨 표시), `docs/superpowers/plans/2026-10-27-roadmap.md`, `History/2026-12-01-새벽-재분배-배치.md`
 
-- [ ] **Step 1:** 사용자에게 아래 ☁️ 작업을 한 번에 설명하고 승인을 받는다: 함수 비밀 값 추가, `db push`, `gen:types`, 함수 3개 배포, Vault 값 2개 입력, 테스트 계정의 시간대·데이터를 잠시 바꾸는 확인.
-- [ ] **Step 2: 비밀 값** — `supabase/functions/.env`에 `DAWN_REPLAN_SECRET`이 없으면 32바이트 무작위 값(base64url)을 화면 출력 없이 덧붙인다. 그 한 줄만 담은 임시 파일(스크래치패드)로 `npx supabase secrets set --env-file <임시 파일>`을 하고 지운다(다른 비밀 값을 덮지 않는다).
-- [ ] **Step 3:** `npm test` 통과 → `npm run db:push`(새 마이그레이션 2개인지 확인) → `npm run gen:types`로 `database.ts`를 갱신하고 `last_replanned_on`·새 함수가 보이는지, `Frontend` 빌드가 되는지 확인해 커밋.
-- [ ] **Step 4:** `npx supabase functions deploy chat plan-generator dawn-replan --use-api`.
-- [ ] **Step 5: Vault** — 스크래치패드에 `vault.create_secret(<값>, <이름>)` 두 문장(주소 `https://<개발 ref>.supabase.co/functions/v1/dawn-replan`, 비밀 값은 `.env`에서)을 스크립트로 만들어 `npx supabase db query --linked --file <파일>`로 실행하고 파일을 지운다. 값은 출력하지 않는다.
-- [ ] **Step 6: 확인** (결과만 History에 적고 id·값은 적지 않는다)
+- [x] **Step 1:** 사용자에게 아래 ☁️ 작업을 한 번에 설명하고 승인을 받는다: 함수 비밀 값 추가, `db push`, `gen:types`, 함수 3개 배포, Vault 값 2개 입력, 테스트 계정의 시간대·데이터를 잠시 바꾸는 확인.
+- [x] **Step 2: 비밀 값** — `supabase/functions/.env`에 `DAWN_REPLAN_SECRET`이 없으면 32바이트 무작위 값(base64url)을 화면 출력 없이 덧붙인다. 그 한 줄만 담은 임시 파일(스크래치패드)로 `npx supabase secrets set --env-file <임시 파일>`을 하고 지운다(다른 비밀 값을 덮지 않는다).
+- [x] **Step 3:** `npm test` 통과 → `npm run db:push`(새 마이그레이션 2개인지 확인) → `npm run gen:types`로 `database.ts`를 갱신하고 `last_replanned_on`·새 함수가 보이는지, `Frontend` 빌드가 되는지 확인해 커밋.
+- [x] **Step 4:** `npx supabase functions deploy chat plan-generator dawn-replan --use-api`.
+- [x] **Step 5: Vault** — 스크래치패드에 `vault.create_secret(<값>, <이름>)` 두 문장(주소 `https://<개발 ref>.supabase.co/functions/v1/dawn-replan`, 비밀 값은 `.env`에서)을 스크립트로 만들어 `npx supabase db query --linked --file <파일>`로 실행하고 파일을 지운다. 값은 출력하지 않는다.
+- [x] **Step 6: 확인** (결과만 History에 적고 id·값은 적지 않는다)
   1. 머리말 없이·틀린 값으로 호출 → 401.
   2. `has_function_privilege`: `replace_daily_tasks_for_user`는 `anon`·`authenticated` false, `service_role` true. `replace_daily_tasks`는 `authenticated` true.
   3. `begin; set local role service_role; …; rollback;` 안에서 사용자 A로 `replace_daily_tasks_for_user`를 부르며 사용자 B의 교재 줄을 넣으면 0줄이다(`rollback`으로 끝나는지 확인한 뒤 실행).
   4. 낮 시간에 올바른 값으로 호출 → 실제 사용자는 `due`에 들지 않는다.
   5. 테스트 계정(검증용): 지금 현지 시각이 2시인 `Etc/GMT` 시간대(이름의 부호가 반대다)를 고르되 현지 날짜가 서울 공부 날짜와 같은지 확인한다. 그 시간대로 바꾸고 `last_replanned_on`을 비운 뒤(교재·시험일·지난 `pending`이 없으면 시험용으로 넣는다) 호출 → 지난 `pending`이 `skipped`, 오늘부터 다시 나뉨, `done`·`partial` 그대로, `last_replanned_on` 갱신. 다시 호출하면 `due: 0`. 시간대를 되돌리고 시험용 줄을 지운다.
   6. `select jobname, schedule from cron.job` → `dawn-replan`, `10 * * * *`.
-  7. 사용자 브라우저: 공부 설정에서 저장하면 분량이 다시 나뉜다. 탭 두 개를 열고 한쪽에서 공부 설정을 저장한 뒤 다른 쪽의 옛 분량을 체크하면 실패 안내와 함께 새 분량이 보인다. 앱을 열 때 `plan-generator`를 부르지 않는다.
-- [ ] **Step 7: 문서** — SERVICE_FLOW(2.1의 이월 문장, 4.2, 하루 경계, 6장 재분배 시점), CLAUDE.md(Edge Functions에 `dawn-replan`, `plan-generator` 설명, "아직 없다" 문장), LOCAL_DEV(비밀 값·Vault 넣는 법, 확인 방법), DEPLOY(첫 운영 배포 때 Vault 두 값과 함수 비밀 값이 필수이고 빠지면 어떻게 되는지), 묶음 C1 설계, 로드맵, History.
-- [ ] **Step 8: 계획 범위 최종 리뷰** — task-reviewer와 code-reviewer에게 같은 diff(`develop..feature/dawn_replan`)를 맡기고, 지적은 한 번에 고쳐 범위 재리뷰한다.
-- [ ] **Step 9: 커밋** — `docs: 새벽 재분배 문서 반영`
+  7. (남음, 사용자가 할 일) 사용자 브라우저: 공부 설정에서 저장하면 분량이 다시 나뉜다. 탭 두 개를 열고 한쪽에서 공부 설정을 저장한 뒤 다른 쪽의 옛 분량을 체크하면 실패 안내와 함께 새 분량이 보인다. 앱을 열 때 `plan-generator`를 부르지 않는다.
+- [x] **Step 7: 문서** — SERVICE_FLOW(2.1의 이월 문장, 4.2, 하루 경계, 6장 재분배 시점), CLAUDE.md(Edge Functions에 `dawn-replan`, `plan-generator` 설명, "아직 없다" 문장), LOCAL_DEV(비밀 값·Vault 넣는 법, 확인 방법), DEPLOY(첫 운영 배포 때 Vault 두 값과 함수 비밀 값이 필수이고 빠지면 어떻게 되는지), 묶음 C1 설계, 로드맵, History.
+- [x] **Step 8: 계획 범위 최종 리뷰** — task-reviewer와 code-reviewer에게 같은 diff(`develop..feature/dawn_replan`)를 맡기고, 지적은 한 번에 고쳐 범위 재리뷰한다.
+- [x] **Step 9: 커밋** — `docs: 새벽 재분배 문서 반영`
 - [ ] **Step 10: 다음 날 아침 확인** — `cron.job_run_details`(실행), `net._http_response`(200), 함수 로그의 `dawn_replan` 요약, 실제 사용자의 `last_replanned_on`이 그날 공부 날짜인지, 전날 못 끝낸 분량이 다시 나뉘었는지. History에 적고, 어긋나면 원인을 찾는다.

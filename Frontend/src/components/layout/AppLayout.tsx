@@ -12,7 +12,6 @@ import Sidebar from './Sidebar.tsx'
 export default function AppLayout() {
   const profileState = useProfile()
   const examDate = profileState.profile?.exam_date ?? null
-  // 못 끝낸 분량을 남은 날로 다시 나누는 일은 서버의 새벽 재분배(dawn-replan)가 한다. 앱을 열 때는 하지 않는다
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const closeSidebar = useCallback(() => setSidebarOpen(false), [])
   const { pathname } = useLocation()
