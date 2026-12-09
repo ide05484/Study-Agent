@@ -1,5 +1,5 @@
 // 교재 목표 완독일 정하기의 순수 로직. OpenAI·Supabase를 import하지 않는다.
-import { addDays, diffDays, monthDayLabel } from "../_shared/date.ts";
+import { diffDays, monthDayLabel, toTargetDate } from "../_shared/date.ts";
 import { completedUnits } from "../_shared/plan.ts";
 import { SUBJECT_LABELS } from "../_shared/subjects.ts";
 import { rangeLabel, withUnit } from "../_shared/units.ts";
@@ -46,14 +46,6 @@ const STEPS: readonly BookTargetStep[] = ["ask", "confirm", "edit"];
 
 // 하루 분량이 총 분량의 1/7을 넘으면 빡빡하다고 보고 한 번 더 묻는다
 export const TIGHT_UNITS_DIVISOR = 7;
-
-const DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-
-// YYYY-MM-DD 모양이면서 실제로 있는 날짜만 받는다(2026-02-30은 null)
-export function toTargetDate(v: unknown): string | null {
-  if (typeof v !== "string" || !DATE_PATTERN.test(v)) return null;
-  return addDays(v, 0) === v ? v : null;
-}
 
 function normalizeTitle(v: unknown): string | null {
   if (typeof v !== "string") return null;

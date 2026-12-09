@@ -15,7 +15,7 @@ Deno.test("끝난 마무리 확인 문구", () => {
   assertEquals(WRAP_UP_EXPIRED_TEXT, "이 확인은 끝났어요.");
 });
 
-Deno.test("expiredConfirmText는 교재 칩만 교재 문구, 나머지는 공통 문구", () => {
+Deno.test("expiredConfirmText는 교재 칩은 교재 문구, 마무리 등은 공통 문구", () => {
   assertEquals(expiredConfirmText("book_add"), CHOICE_EXPIRED_TEXT);
   assertEquals(expiredConfirmText("wrap_up"), WRAP_UP_EXPIRED_TEXT);
   assertEquals(expiredConfirmText("study_time_ask"), WRAP_UP_EXPIRED_TEXT);

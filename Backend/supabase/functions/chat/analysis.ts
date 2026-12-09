@@ -1,3 +1,4 @@
+import { toTargetDate } from "../_shared/date.ts";
 import { type Subject, SUBJECT_LABELS } from "../_shared/subjects.ts";
 import type { BookUnit } from "../_shared/units.ts";
 import {
@@ -8,7 +9,7 @@ import {
   toTotalUnits,
   toUnit,
 } from "./bookDraft.ts";
-import { type BookTargetPatch, toTargetDate } from "./bookTarget.ts";
+import type { BookTargetPatch } from "./bookTarget.ts";
 
 // LLM 분석 결과를 믿지 않고 검증하는 순수 모듈. OpenAI·Supabase를 import하지 않는다.
 

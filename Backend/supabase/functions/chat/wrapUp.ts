@@ -15,7 +15,7 @@ export const WRAP_UP_NO_TEXT = "좋아요, 조금만 더 해 봐요. 화이팅!"
 // 이미 답했거나 뒤에 다른 메시지가 온 마무리 칩
 export const WRAP_UP_EXPIRED_TEXT = "이 확인은 끝났어요.";
 
-// 끝난 칩의 문구. 교재·목표일 칩만 교재를 다시 말해 달라고 하고, 종류를 모르면 공통 문구다
+// 끝난 칩의 문구. 교재 칩은 교재 문구, 목표일 칩은 목표일 문구, 나머지와 종류를 모르는 칩은 공통 문구다
 export function expiredConfirmText(kind: ChatAction["kind"] | null): string {
   if (kind === "book_add") return CHOICE_EXPIRED_TEXT;
   if (kind === "book_target") return TARGET_EXPIRED_TEXT;

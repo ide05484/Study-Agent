@@ -5,6 +5,7 @@ import {
   studyDayKey,
   studyTimeDate,
   toDateKey,
+  toTargetDate,
 } from "./date.ts";
 
 Deno.test("공부 하루 시작 시각은 그 시간대 새벽 2시", () => {
@@ -53,4 +54,13 @@ Deno.test("어제는 하루 전", () =>
 Deno.test("날짜 표기: 오늘이면 오늘, 아니면 월 일", () => {
   assertEquals(dayLabel("2026-11-23", "2026-11-23"), "오늘");
   assertEquals(dayLabel("2026-11-13", "2026-11-23"), "11월 13일");
+});
+
+Deno.test("toTargetDate: YYYY-MM-DD만 받는다", () => {
+  assertEquals(toTargetDate("2026-12-31"), "2026-12-31");
+  assertEquals(toTargetDate("12/31"), null);
+  assertEquals(toTargetDate(20261231), null);
+  // 모양만 맞고 없는 날짜는 받지 않는다
+  assertEquals(toTargetDate("2026-02-30"), null);
+  assertEquals(toTargetDate("2026-13-01"), null);
 });

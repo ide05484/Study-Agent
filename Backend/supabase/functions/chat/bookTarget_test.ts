@@ -13,7 +13,6 @@ import {
   type TargetBook,
   targetConfirmText,
   targetSavedText,
-  toTargetDate,
 } from "./bookTarget.ts";
 
 function makeBook(patch: Partial<TargetBook> = {}): TargetBook {
@@ -43,15 +42,6 @@ const NULL_PATCH = {
   round: null,
   date: null,
 };
-
-Deno.test("toTargetDate: YYYY-MM-DD만 받는다", () => {
-  assertEquals(toTargetDate("2026-12-31"), "2026-12-31");
-  assertEquals(toTargetDate("12/31"), null);
-  assertEquals(toTargetDate(20261231), null);
-  // 모양만 맞고 없는 날짜는 받지 않는다
-  assertEquals(toTargetDate("2026-02-30"), null);
-  assertEquals(toTargetDate("2026-13-01"), null);
-});
 
 Deno.test("mergeTarget: 말한 항목만 덮고 다른 교재를 말하면 초안을 비운다", () => {
   const base = makeDraft({

@@ -1,4 +1,5 @@
 // 교재 추가 초안의 순수 로직. OpenAI·Supabase를 import하지 않는다.
+import { toTargetDate } from "../_shared/date.ts";
 import { type Subject, SUBJECT_LABELS } from "../_shared/subjects.ts";
 import {
   BOOK_UNITS,
@@ -7,8 +8,6 @@ import {
   withUnit,
 } from "../_shared/units.ts";
 import type { BookRef } from "./analysis.ts";
-// bookTarget.ts도 이 파일의 isRecord·toRounds를 가져온다. 서로 함수만 쓰고 맨 위에서 부르지 않아 순환해도 안전하다
-import { toTargetDate } from "./bookTarget.ts";
 
 export const MAX_CHAT_TOTAL_UNITS = 1000;
 export const MAX_TITLE_LENGTH = 20;
