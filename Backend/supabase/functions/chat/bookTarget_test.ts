@@ -7,8 +7,10 @@ import {
   isTight,
   matchBook,
   mergeTarget,
+  nextRoundTargets,
   parseBookTargetAction,
   pickRound,
+  planTargetReply,
   remainingUnits,
   type TargetBook,
   targetConfirmText,
@@ -433,5 +435,265 @@ Deno.test("parseBookTargetAction: 모르는 모양·틀린 날짜는 null로 돌
   assertEquals(
     parseBookTargetAction({ kind: "book_target", step: "edit" })?.draft,
     EMPTY_TARGET_DRAFT,
+  );
+});
+
+const TODAY = "2026-12-09";
+const EXAM = "2027-03-01";
+
+Deno.test("planTargetReply: 교재·회독·날짜가 다 있으면 confirm", () => {
+  const book = makeBook();
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.book, book);
+  assertEquals(r.round, 1);
+  assertEquals(r.date, "2026-12-31");
+  assertEquals(r.raiseRounds, null);
+  // 칩이 응이면 같은 값으로 다시 계산되도록 교재와 회독을 초안에 박아 둔다
+  assertEquals(
+    r.draft,
+    makeDraft({
+      book_id: "b1",
+      title: "보건행정 기본서",
+      round: 1,
+      date: "2026-12-31",
+    }),
+  );
+  // 남은 50회를 내일부터 12월 31일까지 22일로 나눈 하루 3회
+  assertStringIncludes(r.text, "내일부터 하루 3회씩");
+  assert(!r.text.includes("빡빡"));
+});
+
+Deno.test("planTargetReply: 회독이 목표 회독보다 크면 올리는 줄이 붙고 빡빡하면 재확인한다", () => {
+  const book = makeBook({ target_rounds: 1 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", round: 2, date: "2026-12-20" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.round, 2);
+  assertEquals(r.raiseRounds, 2);
+  assertStringIncludes(r.text, "목표 회독을 2회독으로 올려요");
+  // 남은 110회를 11일에 나눠 하루 10회(60의 1/7을 넘는다)
+  assertStringIncludes(r.text, "빡빡");
+});
+
+Deno.test("planTargetReply: 날짜가 없으면 날짜를 묻는다", () => {
+  const r = planTargetReply(
+    [makeBook()],
+    makeDraft({ title: "보건행정 기본서" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "ask");
+  if (r.kind !== "ask") return;
+  assertStringIncludes(r.text, "언제까지");
+  assertStringIncludes(r.text, "「보건행정 기본서」");
+  // 찾은 교재는 초안에 박아 다음 말에서 흔들리지 않게 한다. 회독은 말한 것만 둔다
+  assertEquals(
+    r.draft,
+    makeDraft({ book_id: "b1", title: "보건행정 기본서" }),
+  );
+});
+
+Deno.test("planTargetReply: 교재를 말하지 않았으면 교재를 묻는다", () => {
+  const r = planTargetReply(
+    [makeBook()],
+    makeDraft({ date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "ask");
+  if (r.kind !== "ask") return;
+  assertStringIncludes(r.text, "어느 교재");
+  assertEquals(r.draft, makeDraft({ date: "2026-12-31" }));
+});
+
+Deno.test("planTargetReply: 같은 이름 교재가 둘이면 총 분량을 묻는다", () => {
+  const a = makeBook({ id: "a", total_units: 60 });
+  const b = makeBook({ id: "b", total_units: 40 });
+  const draft = makeDraft({ title: "보건행정 기본서", date: "2026-12-31" });
+  const r = planTargetReply([a, b], draft, TODAY, EXAM);
+  assertEquals(r.kind, "ask");
+  if (r.kind !== "ask") return;
+  assertStringIncludes(r.text, "총 분량");
+  assertStringIncludes(r.text, "60회");
+  assertStringIncludes(r.text, "40회");
+  assertEquals(r.draft, draft);
+  // 총 분량을 말하면 그 교재로 이어 간다
+  const next = planTargetReply(
+    [a, b],
+    { ...draft, total_units: 40 },
+    TODAY,
+    EXAM,
+  );
+  assertEquals(next.kind, "confirm");
+  if (next.kind === "confirm") assertEquals(next.book.id, "b");
+});
+
+Deno.test("planTargetReply: 목록에 없는 교재면 to_book_add", () => {
+  const r = planTargetReply(
+    [makeBook()],
+    makeDraft({ title: "없는 교재", round: 2, date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "to_book_add");
+  if (r.kind !== "to_book_add") return;
+  assertEquals(r.target, { round: 2, date: "2026-12-31" });
+  assertStringIncludes(r.text, "「없는 교재」");
+  assertStringIncludes(r.text, "12월 31일");
+  // 회독을 말하지 않았으면 null로 넘긴다
+  const noRound = planTargetReply(
+    [makeBook()],
+    makeDraft({ title: "없는 교재", date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(
+    noRound.kind === "to_book_add" && noRound.target,
+    { round: null, date: "2026-12-31" },
+  );
+});
+
+Deno.test("planTargetReply: 목록에 없는 교재라도 날짜가 없거나 범위 밖이면 날짜부터 묻는다", () => {
+  const none = planTargetReply(
+    [makeBook()],
+    makeDraft({ title: "없는 교재" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(none.kind, "ask");
+  if (none.kind === "ask") assertStringIncludes(none.text, "언제까지");
+  const past = planTargetReply(
+    [makeBook()],
+    makeDraft({ title: "없는 교재", date: "2026-12-01" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(past.kind, "ask");
+  if (past.kind === "ask") {
+    assertStringIncludes(past.text, "내일부터");
+    assertEquals(past.draft.date, null);
+  }
+  const late = planTargetReply(
+    [makeBook()],
+    makeDraft({ title: "없는 교재", date: "2027-03-02" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(late.kind, "ask");
+  if (late.kind === "ask") assertStringIncludes(late.text, "시험일");
+});
+
+Deno.test("planTargetReply: 날짜가 범위 밖이면 이유를 말하고 다시 묻는다", () => {
+  const book = makeBook();
+  const past = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-09" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(past.kind, "ask");
+  if (past.kind === "ask") {
+    assertStringIncludes(past.text, "내일부터");
+    // 틀린 날짜는 비워 다음 말에서 새 날짜를 받는다
+    assertEquals(past.draft.date, null);
+    assertEquals(past.draft.book_id, "b1");
+  }
+  const late = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2027-03-01" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(late.kind, "ask");
+  if (late.kind === "ask") assertStringIncludes(late.text, "3월 1일");
+  // 앞 회독 목표일보다 이른 날짜
+  const early = planTargetReply(
+    [makeBook({ target_rounds: 2, round_targets: ["2026-12-31", null] })],
+    makeDraft({ title: "보건행정 기본서", round: 2, date: "2026-12-20" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(early.kind, "ask");
+  if (early.kind === "ask") {
+    assertStringIncludes(early.text, "1회독 목표일이 12월 31일");
+    assertEquals(early.draft.round, 2);
+  }
+});
+
+Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 끝냈으면 다음 회독인지 확인한다", () => {
+  const book = makeBook({ current_unit: 60, target_rounds: 2 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "ask");
+  if (r.kind !== "ask") return;
+  assertStringIncludes(r.text, "1회독은 이미 끝났어요");
+  assertStringIncludes(r.text, "2회독 목표일로 정할까요");
+  // 응이라고만 답해도 이어지도록 제안한 회독을 초안에 둔다
+  assertEquals(r.draft.round, 2);
+  const next = planTargetReply([book], r.draft, TODAY, EXAM);
+  assertEquals(next.kind, "confirm");
+  if (next.kind === "confirm") assertEquals(next.round, 2);
+});
+
+Deno.test("planTargetReply: 이미 지난 회독을 말하면 다음으로 제안한다", () => {
+  const book = makeBook({
+    current_round: 2,
+    current_unit: 5,
+    target_rounds: 3,
+  });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", round: 1, date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "ask");
+  if (r.kind !== "ask") return;
+  assertStringIncludes(r.text, "1회독은 이미 지났어요");
+  assertEquals(r.draft.round, 2);
+});
+
+Deno.test("nextRoundTargets: 빈 배열에 3회독 목표일을 넣으면 [null, null, date]", () => {
+  assertEquals(
+    nextRoundTargets(makeBook({ round_targets: [] }), 3, "2027-02-01"),
+    [null, null, "2027-02-01"],
+  );
+});
+
+Deno.test("nextRoundTargets: 기존 값은 그대로 두고 그 칸만 바꾼다", () => {
+  const book = makeBook({
+    target_rounds: 3,
+    round_targets: ["2026-12-31", "2027-01-31", null],
+  });
+  assertEquals(
+    nextRoundTargets(book, 2, "2027-01-20"),
+    ["2026-12-31", "2027-01-20", null],
+  );
+  // 원본은 바꾸지 않는다
+  assertEquals(book.round_targets, ["2026-12-31", "2027-01-31", null]);
+  // 뒤 칸은 길이를 늘리지 않는다
+  assertEquals(
+    nextRoundTargets(
+      makeBook({ round_targets: ["2026-12-31"] }),
+      1,
+      "2026-12-25",
+    ),
+    ["2026-12-25"],
   );
 });

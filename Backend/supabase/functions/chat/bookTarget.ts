@@ -343,3 +343,136 @@ export function targetSavedText(
       return `${first}\n\n분량은 아직 다시 나누지 못했어요. 목표일을 한 번 더 말해 주시면 다시 나눠요.`;
   }
 }
+
+export type TargetReply =
+  | { kind: "ask"; text: string; draft: BookTargetDraft }
+  | {
+    kind: "confirm";
+    text: string;
+    draft: BookTargetDraft;
+    book: TargetBook;
+    round: number;
+    date: string;
+    raiseRounds: number | null;
+  }
+  // 목록에 없는 교재. 말한 회독·목표일을 들고 교재 추가로 넘긴다
+  | {
+    kind: "to_book_add";
+    text: string;
+    target: { round: number | null; date: string };
+  };
+
+function ask(draft: BookTargetDraft, reason: AskReason): TargetReply {
+  return { kind: "ask", text: targetAskText(draft, reason), draft };
+}
+
+// 목록에 없는 새 교재의 목표일. 앞뒤 회독 목표일은 없으니 내일 이상·시험 전날 이하만 본다
+function planNewBook(
+  draft: BookTargetDraft,
+  title: string,
+  today: string,
+  examDate: string | null,
+): TargetReply {
+  const date = draft.date;
+  if (date === null) return ask(draft, { kind: "date" });
+  const problem: DateProblem | null = date <= today
+    ? { kind: "past" }
+    : examDate !== null && date >= examDate
+    ? { kind: "after_exam", examDate }
+    : null;
+  if (problem) {
+    return ask({ ...draft, date: null }, { kind: "date_problem", problem });
+  }
+  return {
+    kind: "to_book_add",
+    text: `「${title}」 교재는 아직 없어요.\n새 교재로 추가하면서 ${
+      monthDayLabel(date)
+    } 목표일도 함께 정해 둘게요.\n\n과목, 교재 이름, 단위와 총 분량을 알려 주세요. 예) 보건행정 기본서 20회분`,
+    target: { round: draft.round, date },
+  };
+}
+
+// 초안으로 다음에 할 말을 정한다: 교재 찾기 → (없으면 교재 추가로) → 회독 → 날짜 → 확인.
+// 한 번에 빠진 것 하나만 묻고, 정해진 값은 초안에 박아 다음 말이 이어지게 한다
+export function planTargetReply(
+  books: TargetBook[],
+  draft: BookTargetDraft,
+  today: string,
+  examDate: string | null,
+): TargetReply {
+  const match = matchBook(draft, books);
+  switch (match.kind) {
+    case "no_title":
+      return ask(draft, { kind: "title" });
+    case "ambiguous":
+      return ask(draft, { kind: "amount", candidates: match.candidates });
+    case "unknown":
+      return planNewBook(
+        draft,
+        normalizeTitle(draft.title) ?? "",
+        today,
+        examDate,
+      );
+  }
+
+  const { book } = match;
+  const known: BookTargetDraft = { ...draft, book_id: book.id };
+  const pick = pickRound(book, known);
+  // 제안한 회독을 초안에 둬 "응"만 답해도 이어지게 한다
+  if (pick.kind === "confirm_next") {
+    return ask({ ...known, round: pick.round }, {
+      kind: "round_next",
+      book,
+      round: pick.round,
+    });
+  }
+  if (pick.kind === "past") {
+    return ask({ ...known, round: pick.suggest }, {
+      kind: "round_past",
+      said: pick.said,
+      suggest: pick.suggest,
+    });
+  }
+  const date = known.date;
+  if (date === null) {
+    // 문구에는 말한 이름이 아니라 교재의 제목을 쓴다(초안의 제목은 말한 그대로 둔다)
+    return {
+      kind: "ask",
+      text: targetAskText({ ...known, title: book.title }, { kind: "date" }),
+      draft: known,
+    };
+  }
+  const problem = checkTargetDate(book, pick.round, date, today, examDate);
+  if (problem) {
+    return ask({ ...known, date: null }, { kind: "date_problem", problem });
+  }
+  const amount = dailyAmount(book, pick.round, date, today);
+  return {
+    kind: "confirm",
+    text: targetConfirmText(
+      book,
+      pick.round,
+      date,
+      amount,
+      isTight(book, amount),
+      pick.raiseRounds,
+    ),
+    draft: { ...known, round: pick.round },
+    book,
+    round: pick.round,
+    date,
+    raiseRounds: pick.raiseRounds,
+  };
+}
+
+// round_targets를 round 칸까지 null로 늘리고 그 칸에 날짜를 넣은 새 배열
+export function nextRoundTargets(
+  book: TargetBook,
+  round: number,
+  date: string,
+): (string | null)[] {
+  const next = [...book.round_targets];
+  while (next.length < round) next.push(null);
+  next[round - 1] = date;
+  return next;
+}

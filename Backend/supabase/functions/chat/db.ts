@@ -77,7 +77,7 @@ interface MockExamRow {
 }
 
 const BOOK_COLUMNS =
-  "id, subject, title, unit, total_units, current_round, current_unit, target_rounds";
+  "id, subject, title, unit, total_units, current_round, current_unit, target_rounds, round_targets, daily_amount";
 const MESSAGE_COLUMNS = "id, role, content, subject, created_at, action";
 
 function fail(error: { message: string } | null): void {
@@ -325,6 +325,24 @@ export async function insertBook(
     .single();
   fail(error);
   return data as { id: string };
+}
+
+// 교재의 회독별 목표일을 바꾼다. targetRounds가 있으면 목표 회독 수도 함께 올린다
+// (round_targets 길이는 target_rounds 이하여야 하는 check 제약 때문에 같은 update에서 올린다)
+export async function saveRoundTarget(
+  sb: Client,
+  bookId: string,
+  roundTargets: (string | null)[],
+  targetRounds: number | null,
+): Promise<void> {
+  const { error } = await sb
+    .from("books")
+    .update({
+      round_targets: roundTargets,
+      ...(targetRounds !== null ? { target_rounds: targetRounds } : {}),
+    })
+    .eq("id", bookId);
+  fail(error);
 }
 
 // 학습 기록을 그날 날짜로 남기고, 진도를 앞으로 옮길 보고는 report_progress로 반영한다.
