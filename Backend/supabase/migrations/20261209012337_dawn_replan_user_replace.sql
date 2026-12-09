@@ -1,7 +1,8 @@
 -- 새벽 재분배 배치 토대: 서버(service_role)가 사용자를 지정해 계획을 교체할 수 있게 한다.
 -- 본문은 내부 함수 private.replace_daily_tasks_impl 하나에 두고, 로그인 사용자용 public.replace_daily_tasks와
 -- 서버용 public.replace_daily_tasks_for_user가 같은 본문을 부른다. 사용자 지정 함수는 service_role만 부를 수 있다.
--- 본문은 20261113014124_replace_daily_tasks_skip_done_today의 replace_daily_tasks에서 auth.uid() 확인만 뺀 것이다.
+-- 본문은 20261113014124_replace_daily_tasks_skip_done_today의 replace_daily_tasks에서 auth.uid() 확인을 빼고
+-- 교재 소유 확인(b.user_id)을 더한 것이다.
 
 -- 내부 함수를 두는 스키마. API로 노출하지 않고 로그인 사용자·서버만 함수를 부를 수 있게 한다.
 create schema if not exists private;
@@ -18,26 +19,25 @@ security invoker
 set search_path = ''
 as $$
 declare
-  v_user_id uuid := p_user_id;
   v_inserted integer;
 begin
   perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended('replace_daily_tasks:' || v_user_id::text, 0)
+    pg_catalog.hashtextextended('replace_daily_tasks:' || p_user_id::text, 0)
   );
 
   update public.daily_tasks
   set status = 'skipped'
-  where user_id = v_user_id
+  where user_id = p_user_id
     and task_date < p_from
     and status = 'pending';
 
   delete from public.daily_tasks
-  where user_id = v_user_id
+  where user_id = p_user_id
     and task_date >= p_from
     and status = 'pending';
 
   insert into public.daily_tasks (user_id, book_id, task_date, round, start_unit, end_unit)
-  select v_user_id, t.book_id, t.task_date, t.round, t.start_unit, t.end_unit
+  select p_user_id, t.book_id, t.task_date, t.round, t.start_unit, t.end_unit
   from pg_catalog.jsonb_to_recordset(coalesce(p_tasks, '[]'::jsonb)) as t (
     book_id uuid,
     task_date date,
@@ -45,13 +45,14 @@ begin
     start_unit integer,
     end_unit integer
   )
+  -- service_role은 RLS를 우회하므로 교재 소유를 여기서 확인한다.
   join public.books b on b.id = t.book_id and b.user_id = p_user_id
   where not (
     t.task_date = p_from
     and exists (
       select 1
       from public.daily_tasks d
-      where d.user_id = v_user_id
+      where d.user_id = p_user_id
         and d.book_id = t.book_id
         and d.task_date = p_from
         and d.status in ('done', 'partial')
@@ -116,4 +117,5 @@ grant execute on function public.replace_daily_tasks_for_user(uuid, date, jsonb)
 -- 새벽 재분배를 마친 공부 날짜. 배치가 사용자마다 하루 한 번만 돌게 하는 표시다.
 alter table public.profiles add column last_replanned_on date;
 
-comment on column public.profiles.last_replanned_on is '새벽 재분배를 마친 공부 날짜. 배치만 쓴다';
+comment on column public.profiles.last_replanned_on is
+  '새벽 재분배를 마친 공부 날짜. 배치만 쓴다. profiles의 RLS가 for all이라 DB가 사용자 수정을 막지는 않는다';
