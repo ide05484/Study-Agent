@@ -105,18 +105,21 @@ export function toRounds(v: unknown): number | null {
     : null;
 }
 
+// 새 제목에 과목·단위·총량까지 함께 말하면 다른 교재를 통째로 말한 것이라 이전 값을 넘기지 않는다.
+// 제목만 말하면 제목 고치기로 본다
+export function isNewBook(base: BookDraft, patch: BookPatch | null): boolean {
+  return patch !== null && patch.title !== null && base.title !== null &&
+    patch.title !== base.title &&
+    (patch.subject !== null || patch.unit !== null ||
+      patch.total_units !== null);
+}
+
 export function mergeDraft(
   base: BookDraft,
   patch: BookPatch | null,
 ): BookDraft {
   if (!patch) return { ...base };
-  // 새 제목에 과목·단위·총량까지 함께 말하면 다른 교재를 통째로 말한 것이라 이전 값을 넘기지 않는다.
-  // 제목만 말하면 제목 고치기로 본다
-  const newBook = patch.title !== null && base.title !== null &&
-    patch.title !== base.title &&
-    (patch.subject !== null || patch.unit !== null ||
-      patch.total_units !== null);
-  if (newBook) base = EMPTY_DRAFT;
+  if (isNewBook(base, patch)) base = EMPTY_DRAFT;
   return {
     subject: patch.subject ?? base.subject,
     title: patch.title ?? base.title,
@@ -280,6 +283,7 @@ export const EDIT_TEXT = "어떤 걸 고칠까요? 예) 3회독이야, 30회분�
 export const CHOICE_EXPIRED_TEXT =
   "이 확인은 끝났어요. 추가할 교재를 다시 말해 주세요.";
 
+// d.target_rounds는 저장된 값(targetRoundsFor로 올린 값)이어야 한다
 export function savedText(
   d: CompleteDraft,
   outcome: SaveOutcome,
@@ -287,7 +291,7 @@ export function savedText(
 ): string {
   let first = `${SUBJECT_LABELS[d.subject]} 「${d.title}」 ${
     withUnit(d.unit, d.total_units)
-  }, ${targetRoundsFor(d, target)}회독을 추가했어요.`;
+  }, ${d.target_rounds}회독을 추가했어요.`;
   if (target) {
     first += `
 ${targetLine(target, "정했어요")}`;
@@ -314,14 +318,19 @@ ${targetLine(target, "정했어요")}`;
 }
 
 // 받아 둔 교재 초안(없으면 빈 초안)에 이번 말을 합쳐 다음 문구와 action을 정한다.
-// 빠진 게 있으면 묻고 다 있으면 확인 칩을 띄운다. 받아 둔 target은 어느 단계에서도 이어 간다
+// 빠진 게 있으면 묻고 다 있으면 확인 칩을 띄운다. 받아 둔 target은 어느 단계에서도 이어 가되,
+// 다른 교재를 통째로 말해 초안이 비워지면 버리고(그 목표일은 이전 교재 것이다),
+// 이번 말에 회독이 있으면 target의 회독을 그 값으로 바꾼다(확인 단계에서 회독을 고칠 수 있게)
 export function bookAddReply(
   pending: BookAddAction | null,
   patch: BookPatch | null,
   books: BookRef[],
 ): { text: string; action: BookAddAction } {
-  const draft = mergeDraft(pending?.draft ?? EMPTY_DRAFT, patch);
-  const target = pending?.target ?? null;
+  const base = pending?.draft ?? EMPTY_DRAFT;
+  const draft = mergeDraft(base, patch);
+  const said = toRounds(patch?.target_rounds);
+  let target = isNewBook(base, patch) ? null : pending?.target ?? null;
+  if (target && said !== null) target = { ...target, round: said };
   const missing = missingFields(draft);
   const complete = missing.length === 0 ? completeDraft(draft) : null;
   if (!complete) {

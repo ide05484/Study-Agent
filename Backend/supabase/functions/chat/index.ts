@@ -746,10 +746,12 @@ async function answerConfirm(p: {
       ({ text, action } = bookAddEdit(pending));
     } else {
       const target = pending.target ?? null;
-      const book = await insertBook(sb, userId, {
+      // 저장한 값과 사용자에게 알리는 문구가 같은 회독을 쓰도록 한 번만 올린다
+      const saved = {
         ...complete,
         target_rounds: targetRoundsFor(complete, target),
-      }, roundTargetsFor(target));
+      };
+      const book = await insertBook(sb, userId, saved, roundTargetsFor(target));
       // 교재는 남기고 재분배 실패는 화면이 다시 시도하게 알린다
       let result: ReplanResult | null = null;
       try {
@@ -779,7 +781,7 @@ async function answerConfirm(p: {
         };
         planChanged = true;
       }
-      text = savedText(complete, outcome, target);
+      text = savedText(saved, outcome, target);
     }
   } else if (fresh && pending?.kind === "book_target") {
     if (p.answer === "no") {

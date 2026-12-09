@@ -353,12 +353,17 @@ Deno.test("savedText: target이 있으면 목표일도 알린다", () => {
   const first = "국어 「봉투모의고사」 20회, 2회독을 추가했어요." +
     "\n2회독 목표일은 12월 31일로 정했어요.";
   const target = { round: 2, date: "2026-12-31" };
+  // 저장된 값(targetRoundsFor로 올린 회독)을 받는다
+  const saved = {
+    ...complete,
+    target_rounds: targetRoundsFor(complete, target),
+  };
   assertEquals(
-    savedText(complete, { kind: "failed" }, target),
+    savedText(saved, { kind: "failed" }, target),
     first,
   );
   assertEquals(
-    savedText(complete, { kind: "planned", today: null }, target),
+    savedText(saved, { kind: "planned", today: null }, target),
     first + "\n\n시험 전날까지 분량을 다시 나눴어요.",
   );
   assertEquals(
@@ -462,5 +467,78 @@ Deno.test("bookAddEdit: 아니 칩은 target을 들고 고치는 단계로 돌�
   const { text, action } = bookAddEdit(confirm);
   assertEquals(text, EDIT_TEXT);
   assertEquals(action, { ...confirm, step: "edit" });
+  assertEquals(action.target, target);
+});
+
+const confirmPending: BookAddAction = {
+  kind: "book_add",
+  step: "confirm",
+  draft: complete,
+  target,
+};
+
+Deno.test("bookAddReply: 확인 단계에서 회독을 고치면 target.round가 그 값을 따른다", () => {
+  const { text, action } = bookAddReply(
+    confirmPending,
+    { ...EMPTY_PATCH, target_rounds: 1 },
+    [],
+  );
+  assertEquals(action.step, "confirm");
+  assertEquals(action.target, { round: 1, date: "2026-12-31" });
+  assertEquals(action.draft.target_rounds, 1);
+  assertEquals(text.includes("· 1회독\n1회독 목표일은 12월 31일로"), true);
+  // 더 큰 회독으로 고쳐도 따른다
+  const up = bookAddReply(
+    confirmPending,
+    { ...EMPTY_PATCH, target_rounds: 3 },
+    [],
+  );
+  assertEquals(up.action.target?.round, 3);
+});
+
+Deno.test("bookAddReply: 회독을 말하지 않은 말은 target.round를 그대로 둔다", () => {
+  const { action } = bookAddReply(
+    confirmPending,
+    { ...EMPTY_PATCH, total_units: 30 },
+    [],
+  );
+  assertEquals(action.target, target);
+  assertEquals(bookAddReply(confirmPending, null, []).action.target, target);
+});
+
+Deno.test("bookAddReply: 다른 교재를 통째로 말하면 target을 버린다", () => {
+  const { text, action } = bookAddReply(
+    confirmPending,
+    {
+      subject: "english",
+      title: "능률보카",
+      unit: "session",
+      total_units: 300,
+      target_rounds: null,
+    },
+    [],
+  );
+  assertEquals(action.draft.title, "능률보카");
+  assertEquals(action.step, "confirm");
+  assertEquals("target" in action, false);
+  assertEquals(text.includes("목표일"), false);
+  // 되묻기 단계에서도 같다
+  const ask2 = bookAddReply(
+    confirmPending,
+    { ...EMPTY_PATCH, subject: "english", title: "능률보카" },
+    [],
+  );
+  assertEquals(ask2.action.step, "ask");
+  assertEquals("target" in ask2.action, false);
+  assertEquals(ask2.text.includes("목표일"), false);
+});
+
+Deno.test("bookAddReply: 제목만 고치면 같은 교재라 target을 이어 간다", () => {
+  const { action } = bookAddReply(
+    confirmPending,
+    { ...EMPTY_PATCH, title: "새 제목" },
+    [],
+  );
+  assertEquals(action.draft.title, "새 제목");
   assertEquals(action.target, target);
 });
