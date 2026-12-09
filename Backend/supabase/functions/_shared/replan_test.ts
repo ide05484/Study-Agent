@@ -1,7 +1,7 @@
 import { assert, assertEquals } from "jsr:@std/assert";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, studyDayKey } from "./date.ts";
-import { replan } from "./replan.ts";
+import { type PlannedTask, replan } from "./replan.ts";
 
 const TIMEZONE = "Asia/Seoul";
 
@@ -88,8 +88,11 @@ function today(): string {
   return studyDayKey(new Date(), TIMEZONE);
 }
 
-function eqFilters(call: QueryCall): Filter[] {
-  return call.filters.filter((f) => f.column !== "task_date");
+// 교재에서 나눈 계획이 rpc의 p_tasks로 이어졌는지 본다
+function assertPlannedFromBook(rpc: RpcCall) {
+  const tasks = rpc.args.p_tasks as PlannedTask[];
+  assert(tasks.length >= 1);
+  for (const task of tasks) assertEquals(task.book_id, fakeBook().id);
 }
 
 Deno.test("replan: 모든 조회를 사용자로 거른다", async () => {
@@ -121,9 +124,7 @@ Deno.test("replan: 모든 조회를 사용자로 거른다", async () => {
   assertEquals(dailyTasks.length, 2);
   for (const call of dailyTasks) {
     assert(
-      eqFilters(call).some((f) =>
-        f.column === "user_id" && f.value === "user-a"
-      ),
+      call.filters.some((f) => f.column === "user_id" && f.value === "user-a"),
     );
   }
 });
@@ -141,6 +142,7 @@ Deno.test("replan: service는 사용자 지정 함수로 교체한다", async ()
   assertEquals(rpcs[0].name, "replace_daily_tasks_for_user");
   assertEquals(rpcs[0].args.p_user_id, "user-a");
   assertEquals(rpcs[0].args.p_from, today());
+  assertPlannedFromBook(rpcs[0]);
 });
 
 Deno.test("replan: own은 기존 함수로 교체한다", async () => {
@@ -156,6 +158,7 @@ Deno.test("replan: own은 기존 함수로 교체한다", async () => {
   assertEquals(rpcs[0].name, "replace_daily_tasks");
   assertEquals("p_user_id" in rpcs[0].args, false);
   assertEquals(rpcs[0].args.p_from, today());
+  assertPlannedFromBook(rpcs[0]);
 });
 
 Deno.test("replan: 시험일이 없으면 빈 계획으로 교체하고 끝낸다", async () => {
@@ -169,6 +172,23 @@ Deno.test("replan: 시험일이 없으면 빈 계획으로 교체하고 끝낸�
 
   assertEquals(result.skipped, "no_exam_date");
   assertEquals(rpcs.length, 1);
+  assertEquals(rpcs[0].args.p_tasks, []);
+  assertEquals(queries.some((q) => q.table === "books"), false);
+});
+
+Deno.test("replan: 시험일이 지났으면 service도 빈 계획으로 교체한다", async () => {
+  const { sb, queries, rpcs } = createFake({
+    profile: { exam_date: addDays(today(), -1), timezone: TIMEZONE },
+    books: [fakeBook()],
+    dailyTasks: [],
+  });
+
+  const result = await replan(sb, "user-a", "service");
+
+  assertEquals(result.skipped, "exam_passed");
+  assertEquals(rpcs.length, 1);
+  assertEquals(rpcs[0].name, "replace_daily_tasks_for_user");
+  assertEquals(rpcs[0].args.p_user_id, "user-a");
   assertEquals(rpcs[0].args.p_tasks, []);
   assertEquals(queries.some((q) => q.table === "books"), false);
 });

@@ -1,6 +1,7 @@
-// 계획 재분배 공용 모듈. plan-generator(프론트 호출)와 chat(채팅으로 교재 추가)이 함께 쓴다.
+// 계획 재분배 공용 모듈. plan-generator(프론트 호출), chat(채팅으로 교재 추가), 새벽 배치(서비스 권한)가 함께 쓴다.
 // 오늘부터의 미진행(pending) daily_tasks를 지우고, 교재별 남은 분량(목표 회독까지)을 시험 전날까지 날짜별로 다시 나눈다.
-// 지우기·넣기는 DB 함수 replace_daily_tasks가 한 트랜잭션으로 하고, 사용자별 잠금으로 겹친 호출을 순서대로 처리한다.
+// 지우기·넣기는 DB 함수 replace_daily_tasks(writer가 service면 replace_daily_tasks_for_user)가 한 트랜잭션으로 하고,
+// 사용자별 잠금으로 겹친 호출을 순서대로 처리한다.
 // 나누는 규칙은 plan.ts의 planBook을 따른다(회독별 목표일, 하루 최소 분량, 마지막 주 상한).
 // 이미 진행한 계획(done/partial)은 그대로 두고, 지난 날짜의 미진행 계획은 skipped(못 해서 뒤로 넘김)로 바꾼다.
 // 오늘 이미 분량을 끝낸(done/partial) 교재는 내일부터 나눈다(planBookFromTomorrow). 오늘 분량이 또 생기지 않게 한다.
@@ -74,7 +75,7 @@ export async function replan(
 
   // 교재는 잠금 밖에서 읽는다. 두 탭에서 거의 동시에 부르면 먼저 읽은 쪽이 나중에 교체해 낡은 계획이 남을 수 있지만
   // (같은 줄이 두 번 생기지는 않는다), 다음 저장 때 다시 나눠져 맞춰진다. 한 화면 안의 교재 변경은 useBooks가 순서대로 부른다
-  // 오늘 끝낸 교재의 오늘 줄은 replace_daily_tasks가 잠금 안에서 한 번 더 거른다
+  // 오늘 끝낸 교재의 오늘 줄은 교체하는 DB 함수(replace_daily_tasks, service는 _for_user)가 잠금 안에서 한 번 더 거른다
 
   const { data: books, error: booksError } = await sb
     .from("books")
