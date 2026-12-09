@@ -7,11 +7,11 @@ import {
   type Intent,
   parseAnalysis,
 } from "./analysis.ts";
-import type { BookDraft } from "./bookDraft.ts";
 import {
   analysisInstructions,
   type AskedAbout,
   bundleInput,
+  type PendingDraft,
 } from "./analysisPrompt.ts";
 import {
   type CoachContext,
@@ -57,7 +57,7 @@ export async function analyzeMessage(
   contents: string[],
   books: BookRef[],
   today: string,
-  pending: BookDraft | null,
+  pending: PendingDraft,
   asked: AskedAbout,
 ): Promise<Analysis> {
   const response = await openai.responses.create({

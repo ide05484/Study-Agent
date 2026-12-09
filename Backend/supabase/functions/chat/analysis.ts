@@ -8,6 +8,7 @@ import {
   toTotalUnits,
   toUnit,
 } from "./bookDraft.ts";
+import { type BookTargetPatch, toTargetDate } from "./bookTarget.ts";
 
 // LLM 분석 결과를 믿지 않고 검증하는 순수 모듈. OpenAI·Supabase를 import하지 않는다.
 
@@ -16,6 +17,7 @@ export const INTENTS = [
   "study_time",
   "schedule",
   "book_add",
+  "book_target",
   "question",
   "usage",
 ] as const;
@@ -30,6 +32,9 @@ export interface BookRef {
   current_round: number;
   current_unit: number;
   target_rounds: number;
+  // 회독별 목표일(없으면 null)과 하루 최소 분량
+  round_targets: (string | null)[];
+  daily_amount: number | null;
 }
 
 export interface StudyEntry {
@@ -65,6 +70,7 @@ export interface Analysis {
   studyTip: StudyTip | null;
   knowledge: Knowledge[];
   book: BookPatch | null;
+  target: BookTargetPatch | null;
   wrapUp: boolean;
 }
 
@@ -135,6 +141,19 @@ const BOOK_SCHEMA = {
   additionalProperties: false,
 };
 
+const TARGET_SCHEMA = {
+  type: ["object", "null"],
+  properties: {
+    book_id: nullable("string"),
+    title: nullable("string"),
+    total_units: nullable("integer"),
+    round: nullable("integer"),
+    date: nullable("string"),
+  },
+  required: ["book_id", "title", "total_units", "round", "date"],
+  additionalProperties: false,
+};
+
 export const ANALYSIS_SCHEMA: Record<string, unknown> = {
   type: "object",
   properties: {
@@ -145,6 +164,7 @@ export const ANALYSIS_SCHEMA: Record<string, unknown> = {
     study_tip: STUDY_TIP_SCHEMA,
     knowledge: { type: "array", items: { type: "string", enum: KNOWLEDGE } },
     book: BOOK_SCHEMA,
+    target: TARGET_SCHEMA,
     wrap_up: { type: "boolean" },
   },
   required: [
@@ -155,6 +175,7 @@ export const ANALYSIS_SCHEMA: Record<string, unknown> = {
     "study_tip",
     "knowledge",
     "book",
+    "target",
     "wrap_up",
   ],
   additionalProperties: false,
@@ -268,14 +289,30 @@ function parseBook(v: unknown): BookPatch | null {
   return Object.values(book).every((x) => x === null) ? null : book;
 }
 
+// 틀린 항목은 null로 돌리고, 남은 항목이 없으면 null. 교재 지목은 book_id나 제목으로만 한다
+function parseTarget(v: unknown): BookTargetPatch | null {
+  if (!isRecord(v)) return null;
+  const target: BookTargetPatch = {
+    book_id: typeof v.book_id === "string" && v.book_id.length > 0
+      ? v.book_id
+      : null,
+    title: toTitle(v.title),
+    total_units: toTotalUnits(v.total_units),
+    round: toRounds(v.round),
+    date: toTargetDate(v.date),
+  };
+  return Object.values(target).every((x) => x === null) ? null : target;
+}
+
 export function parseAnalysis(raw: unknown, books: BookRef[]): Analysis {
   const r = isRecord(raw) ? raw : {};
   let intent: Intent = isIntent(r.intent) ? r.intent : "question";
   const subject = isSubject(r.subject) ? r.subject : null;
 
   // 교재 추가 메시지의 숫자는 새 교재의 양일 수 있어, 기존 교재 하나로 짐작하지 않는다
-  const inferBook = intent !== "book_add";
-  const entries = Array.isArray(r.entries)
+  const inferBook = intent !== "book_add" && intent !== "book_target";
+  // 목표일 메시지에는 진도로 저장할 분량이 없다. "60회"가 진도로 들어가 current_unit이 틀어지지 않게 비운다
+  const entries = Array.isArray(r.entries) && intent !== "book_target"
     ? r.entries
       .map((e) => parseEntry(e, books, inferBook))
       .filter((e): e is StudyEntry => e !== null)
@@ -301,6 +338,7 @@ export function parseAnalysis(raw: unknown, books: BookRef[]): Analysis {
     studyTip: parseStudyTip(r.study_tip, subject),
     knowledge: parseKnowledge(r.knowledge),
     book: parseBook(r.book),
+    target: parseTarget(r.target),
     wrapUp: r.wrap_up === true,
   };
 }

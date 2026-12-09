@@ -569,7 +569,7 @@ async function analyzeBundle(p: {
       bundle.map((m) => m.content),
       p.books,
       day,
-      p.held?.draft ?? null,
+      p.held ? { book: p.held.draft } : null,
       p.asked,
     );
     timer.mark("analyze");

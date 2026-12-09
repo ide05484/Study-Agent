@@ -71,6 +71,8 @@ const BOOKS: BookRef[] = [
     current_round: 1,
     current_unit: 6,
     target_rounds: 2,
+    round_targets: [],
+    daily_amount: null,
   },
   {
     id: "b0000000-0000-4000-8000-000000000002",
@@ -81,6 +83,8 @@ const BOOKS: BookRef[] = [
     current_round: 1,
     current_unit: 10,
     target_rounds: 3,
+    round_targets: [],
+    daily_amount: null,
   },
   {
     id: "b0000000-0000-4000-8000-000000000003",
@@ -91,6 +95,8 @@ const BOOKS: BookRef[] = [
     current_round: 1,
     current_unit: 4,
     target_rounds: 2,
+    round_targets: [],
+    daily_amount: null,
   },
   {
     id: "b0000000-0000-4000-8000-000000000004",
@@ -101,6 +107,8 @@ const BOOKS: BookRef[] = [
     current_round: 1,
     current_unit: 12,
     target_rounds: 2,
+    round_targets: [],
+    daily_amount: null,
   },
   {
     id: "b0000000-0000-4000-8000-000000000005",
@@ -111,6 +119,8 @@ const BOOKS: BookRef[] = [
     current_round: 2,
     current_unit: 3,
     target_rounds: 3,
+    round_targets: [],
+    daily_amount: null,
   },
 ];
 
@@ -391,7 +401,7 @@ async function callOnce(client: OpenAI, sample: Sample, spec: RunSpec, rep: numb
       instructions: analysisInstructions(
         BOOKS,
         TODAY,
-        sample.pending ?? null,
+        sample.pending ? { book: sample.pending } : null,
         sample.asked ?? null,
         sample.contents.length > 1,
       ),

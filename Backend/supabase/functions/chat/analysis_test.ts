@@ -11,6 +11,8 @@ const books: BookRef[] = [
     current_round: 1,
     current_unit: 15,
     target_rounds: 2,
+    round_targets: [],
+    daily_amount: null,
   },
   {
     id: "b-ko1",
@@ -21,6 +23,8 @@ const books: BookRef[] = [
     current_round: 1,
     current_unit: 0,
     target_rounds: 1,
+    round_targets: [],
+    daily_amount: null,
   },
   {
     id: "b-ko2",
@@ -31,6 +35,8 @@ const books: BookRef[] = [
     current_round: 1,
     current_unit: 0,
     target_rounds: 1,
+    round_targets: [],
+    daily_amount: null,
   },
   {
     id: "b-en",
@@ -41,6 +47,8 @@ const books: BookRef[] = [
     current_round: 1,
     current_unit: 0,
     target_rounds: 1,
+    round_targets: [],
+    daily_amount: null,
   },
 ];
 
@@ -372,4 +380,123 @@ Deno.test("ANALYSIS_SCHEMA: wrap_up은 필수", () => {
     (ANALYSIS_SCHEMA.required as string[]).includes("wrap_up"),
     true,
   );
+});
+
+const targetRaw = (o: Record<string, unknown>) => ({
+  book_id: "b-admin",
+  title: "보건행정 기본서",
+  total_units: 60,
+  round: 1,
+  date: "2026-12-31",
+  ...o,
+});
+
+Deno.test("parseAnalysis: book_target 의도와 target을 읽는다", () => {
+  const a = parseAnalysis(
+    raw({
+      intent: "book_target",
+      target: targetRaw({ title: " 보건행정 기본서 " }),
+    }),
+    books,
+  );
+  assertEquals(a.intent, "book_target");
+  assertEquals(a.target, {
+    book_id: "b-admin",
+    title: "보건행정 기본서",
+    total_units: 60,
+    round: 1,
+    date: "2026-12-31",
+  });
+});
+
+Deno.test("parseAnalysis: target의 틀린 날짜·범위 밖 숫자·긴 제목은 그 항목만 null", () => {
+  const target = (o: Record<string, unknown>) =>
+    parseAnalysis(raw({ intent: "book_target", target: targetRaw(o) }), books)
+      .target;
+  for (const date of ["2026-02-30", "12월 31일", "2026-13-01", 20261231]) {
+    assertEquals(target({ date })?.date, null);
+  }
+  for (const round of [0, 11, 1.5]) {
+    assertEquals(target({ round })?.round, null);
+  }
+  for (const total_units of [0, 1001, 1.5]) {
+    assertEquals(target({ total_units })?.total_units, null);
+  }
+  assertEquals(target({ title: "가".repeat(21) })?.title, null);
+  assertEquals(target({ title: "가".repeat(20) })?.title, "가".repeat(20));
+  assertEquals(target({ book_id: 7 })?.book_id, null);
+  assertEquals(target({ book_id: "" })?.book_id, null);
+});
+
+Deno.test("parseAnalysis: target 항목이 모두 null이면 target은 null", () => {
+  const allNull = {
+    book_id: null,
+    title: null,
+    total_units: null,
+    round: null,
+    date: null,
+  };
+  const parse = (target: unknown) =>
+    parseAnalysis(raw({ intent: "book_target", target }), books).target;
+  assertEquals(parse(allNull), null);
+  assertEquals(parse(null), null);
+  assertEquals(parse(undefined), null);
+  assertEquals(parse("x"), null);
+  assertEquals(
+    parse(targetRaw({
+      book_id: null,
+      title: "가".repeat(21),
+      total_units: null,
+      round: 11,
+      date: "2026-02-30",
+    })),
+    null,
+  );
+});
+
+Deno.test("parseAnalysis: book_target 메시지는 교재를 짐작해 entries를 만들지 않는다", () => {
+  // 같은 과목 교재가 하나뿐이어도 "60회"는 목표일 말의 총 분량이다. book_id 없는 줄에 교재를 붙이지 않는다
+  const a = parseAnalysis(
+    raw({
+      intent: "book_target",
+      entries: [entry({ end_unit: 60 })],
+      target: targetRaw({ book_id: null }),
+    }),
+    books,
+  );
+  assertEquals(a.entries, []);
+  assertEquals(a.intent, "book_target");
+});
+
+Deno.test("parseAnalysis: 모르는 intent는 question", () => {
+  assertEquals(
+    parseAnalysis(raw({ intent: "book_goal" }), books).intent,
+    "question",
+  );
+  assertEquals(parseAnalysis(raw({ intent: 3 }), books).intent, "question");
+});
+
+Deno.test("ANALYSIS_SCHEMA: target은 필수이고 nullable", () => {
+  assertEquals((ANALYSIS_SCHEMA.required as string[]).includes("target"), true);
+  const props = ANALYSIS_SCHEMA.properties as Record<string, {
+    type: string[];
+    required: string[];
+  }>;
+  assertEquals(props.target.type, ["object", "null"]);
+  assertEquals(props.target.required, [
+    "book_id",
+    "title",
+    "total_units",
+    "round",
+    "date",
+  ]);
+});
+
+Deno.test("parseAnalysis: book_target이 아니어도 target 필드는 그대로 읽는다", () => {
+  // intent 판단은 index가 하고, 여기서는 말한 값만 검증한다
+  const a = parseAnalysis(
+    raw({ intent: "question", target: targetRaw({}) }),
+    books,
+  );
+  assertEquals(a.target?.date, "2026-12-31");
 });
