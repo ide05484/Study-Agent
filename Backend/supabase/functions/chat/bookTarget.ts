@@ -1,0 +1,350 @@
+// 교재 목표 완독일 정하기의 순수 로직. OpenAI·Supabase를 import하지 않는다.
+import { addDays, diffDays, monthDayLabel } from "../_shared/date.ts";
+import { completedUnits } from "../_shared/plan.ts";
+import { SUBJECT_LABELS } from "../_shared/subjects.ts";
+import { rangeLabel, withUnit } from "../_shared/units.ts";
+import type { BookRef } from "./analysis.ts";
+import { isRecord, toRounds, toTotalUnits } from "./bookDraft.ts";
+
+// 회독별 목표일(round_targets)과 하루 최소 분량(daily_amount)까지 가진 교재
+export type TargetBook = BookRef & {
+  round_targets: (string | null)[];
+  daily_amount: number | null;
+};
+
+export interface BookTargetDraft {
+  book_id: string | null;
+  title: string | null;
+  // 같은 이름의 교재를 가를 때 쓴다
+  total_units: number | null;
+  round: number | null;
+  date: string | null;
+}
+
+// 분석이 돌려주는 모양. 말하지 않은 것은 null
+export type BookTargetPatch = {
+  [K in keyof BookTargetDraft]: BookTargetDraft[K] | null;
+};
+
+export const EMPTY_TARGET_DRAFT: BookTargetDraft = {
+  book_id: null,
+  title: null,
+  total_units: null,
+  round: null,
+  date: null,
+};
+
+export type BookTargetStep = "ask" | "confirm" | "edit";
+
+export interface BookTargetAction {
+  kind: "book_target";
+  step: BookTargetStep;
+  draft: BookTargetDraft;
+}
+
+const STEPS: readonly BookTargetStep[] = ["ask", "confirm", "edit"];
+
+// 하루 분량이 총 분량의 1/7을 넘으면 빡빡하다고 보고 한 번 더 묻는다
+export const TIGHT_UNITS_DIVISOR = 7;
+
+const DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+// YYYY-MM-DD 모양이면서 실제로 있는 날짜만 받는다(2026-02-30은 null)
+export function toTargetDate(v: unknown): string | null {
+  if (typeof v !== "string" || !DATE_PATTERN.test(v)) return null;
+  return addDays(v, 0) === v ? v : null;
+}
+
+function normalizeTitle(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.replace(/\s+/g, " ").trim();
+  return t.length > 0 ? t : null;
+}
+
+function toBookId(v: unknown): string | null {
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+// DB jsonb는 믿지 않는다. 틀린 항목은 null로 돌린다
+export function parseBookTargetAction(v: unknown): BookTargetAction | null {
+  if (!isRecord(v) || v.kind !== "book_target") return null;
+  const step = STEPS.find((s) => s === v.step);
+  if (!step) return null;
+  const d = isRecord(v.draft) ? v.draft : {};
+  return {
+    kind: "book_target",
+    step,
+    draft: {
+      book_id: toBookId(d.book_id),
+      title: normalizeTitle(d.title),
+      total_units: toTotalUnits(d.total_units),
+      round: toRounds(d.round),
+      date: toTargetDate(d.date),
+    },
+  };
+}
+
+export function mergeTarget(
+  base: BookTargetDraft,
+  patch: BookTargetPatch | null,
+): BookTargetDraft {
+  if (!patch) return { ...base };
+  // 다른 교재를 통째로 말하면(제목이 바뀌고 총 분량도 함께, 또는 다른 book_id) 교재 칸은 비운다.
+  // 회독·날짜는 교재와 상관없이 말한 것이라 남긴다. 제목만 바뀌면 제목 고치기로 본다
+  const otherTitle = patch.title !== null && base.title !== null &&
+    patch.title !== base.title && patch.total_units !== null;
+  const otherId = patch.book_id !== null && base.book_id !== null &&
+    patch.book_id !== base.book_id;
+  const from = otherTitle || otherId
+    ? { ...base, book_id: null, title: null, total_units: null }
+    : base;
+  return {
+    book_id: patch.book_id ?? from.book_id,
+    title: patch.title ?? from.title,
+    total_units: patch.total_units ?? from.total_units,
+    round: patch.round ?? from.round,
+    date: patch.date ?? from.date,
+  };
+}
+
+export type BookMatch =
+  | { kind: "found"; book: TargetBook }
+  | { kind: "ambiguous"; candidates: TargetBook[] }
+  | { kind: "unknown" }
+  | { kind: "no_title" };
+
+// book_id가 목록에 있으면 그 교재, 아니면 제목으로 찾고, 같은 제목이 여럿이면 총 분량으로 가른다
+export function matchBook(
+  draft: BookTargetDraft,
+  books: TargetBook[],
+): BookMatch {
+  const byId = draft.book_id
+    ? books.find((b) => b.id === draft.book_id)
+    : undefined;
+  if (byId) return { kind: "found", book: byId };
+
+  const title = normalizeTitle(draft.title);
+  if (title === null) return { kind: "no_title" };
+  const same = books.filter((b) => normalizeTitle(b.title) === title);
+  if (same.length === 0) return { kind: "unknown" };
+  if (same.length === 1) return { kind: "found", book: same[0] };
+  const bySize = same.filter((b) => b.total_units === draft.total_units);
+  return bySize.length === 1
+    ? { kind: "found", book: bySize[0] }
+    : { kind: "ambiguous", candidates: same };
+}
+
+export type RoundPick =
+  | { kind: "ok"; round: number; raiseRounds: number | null }
+  | { kind: "confirm_next"; round: number }
+  | { kind: "past"; said: number; suggest: number };
+
+// 지금 회독을 아직 안 끝냈으면 지금 회독, 끝냈으면 다음 회독(확인이 필요하다)
+function defaultRound(book: TargetBook): { round: number; next: boolean } {
+  return book.current_unit < book.total_units
+    ? { round: book.current_round, next: false }
+    : { round: book.current_round + 1, next: true };
+}
+
+export function pickRound(
+  book: TargetBook,
+  draft: BookTargetDraft,
+): RoundPick {
+  const fallback = defaultRound(book);
+  const said = draft.round;
+  if (said === null) {
+    return fallback.next ? { kind: "confirm_next", round: fallback.round } : {
+      kind: "ok",
+      round: fallback.round,
+      raiseRounds: raise(book, fallback.round),
+    };
+  }
+  // 이미 지난 회독이거나, 지금 회독이 끝나 있는데 그 회독을 말한 경우
+  if (
+    said < book.current_round || (said === book.current_round && fallback.next)
+  ) {
+    return { kind: "past", said, suggest: fallback.round };
+  }
+  return { kind: "ok", round: said, raiseRounds: raise(book, said) };
+}
+
+// 목표 회독 수보다 큰 회독이면 목표 회독을 그 값으로 올려야 한다
+function raise(book: TargetBook, round: number): number | null {
+  return round > book.target_rounds ? round : null;
+}
+
+export type DateProblem =
+  | { kind: "past" }
+  | { kind: "after_exam"; examDate: string }
+  | { kind: "before_round"; round: number; date: string }
+  | { kind: "after_round"; round: number; date: string };
+
+// 목표일은 내일부터 받는다. 시험 당일 이후는 안 되고, 앞 회독 목표일보다 이르거나 뒤 회독 목표일보다 늦어도 안 된다
+export function checkTargetDate(
+  book: TargetBook,
+  round: number,
+  date: string,
+  today: string,
+  examDate: string | null,
+): DateProblem | null {
+  if (date <= today) return { kind: "past" };
+  if (examDate !== null && date >= examDate) {
+    return { kind: "after_exam", examDate };
+  }
+  const targets = book.round_targets;
+  // 마지막으로 채운 앞 회독 목표일보다 이르면 안 된다
+  for (let i = round - 2; i >= 0; i--) {
+    const earlier = targets[i];
+    if (!earlier) continue;
+    if (date < earlier) {
+      return { kind: "before_round", round: i + 1, date: earlier };
+    }
+    break;
+  }
+  // 처음 채운 뒤 회독 목표일보다 늦으면 안 된다
+  for (let i = round; i < targets.length; i++) {
+    const later = targets[i];
+    if (!later) continue;
+    if (date > later) return { kind: "after_round", round: i + 1, date: later };
+    break;
+  }
+  return null;
+}
+
+// 그 회독 끝까지 남은 분량(회독을 이어 붙인 누적 기준)
+export function remainingUnits(book: TargetBook, round: number): number {
+  return Math.max(0, round * book.total_units - completedUnits(book));
+}
+
+// 내일부터 목표일까지(양 끝 포함) 날 수로 나눠 올림한 하루 분량
+export function dailyAmount(
+  book: TargetBook,
+  round: number,
+  date: string,
+  today: string,
+): number {
+  const remaining = remainingUnits(book, round);
+  if (remaining <= 0) return 0;
+  return Math.ceil(remaining / Math.max(1, diffDays(today, date)));
+}
+
+export function isTight(book: TargetBook, amount: number): boolean {
+  return amount > book.total_units / TIGHT_UNITS_DIVISOR;
+}
+
+export type AskReason =
+  | { kind: "title" }
+  | { kind: "amount"; candidates: TargetBook[] }
+  | { kind: "date" }
+  | { kind: "round_next"; book: TargetBook; round: number }
+  | { kind: "round_past"; said: number; suggest: number }
+  | { kind: "date_problem"; problem: DateProblem };
+
+function problemText(problem: DateProblem): string {
+  switch (problem.kind) {
+    case "past":
+      return "목표일은 내일부터 정할 수 있어요.\n\n내일 이후 날짜로 알려 주세요.";
+    case "after_exam":
+      return `시험일(${
+        monthDayLabel(problem.examDate)
+      })에는 이미 시험을 봐요.\n\n시험 전날까지의 날짜로 알려 주세요.`;
+    case "before_round":
+      return `${problem.round}회독 목표일이 ${
+        monthDayLabel(problem.date)
+      }이라, 그보다 이른 날짜는 어려워요.\n\n그 뒤 날짜로 알려 주세요.`;
+    case "after_round":
+      return `${problem.round}회독 목표일이 ${
+        monthDayLabel(problem.date)
+      }이라, 그보다 늦은 날짜는 어려워요.\n\n그 앞 날짜로 알려 주세요.`;
+  }
+}
+
+// 빠진 것 하나만 되묻는다
+export function targetAskText(
+  draft: BookTargetDraft,
+  reason: AskReason,
+): string {
+  switch (reason.kind) {
+    case "title":
+      return "목표 완독일을 정할게요.\n\n어느 교재인가요? 교재 이름을 알려 주세요.";
+    case "amount": {
+      const lines = reason.candidates.map((b) =>
+        `${SUBJECT_LABELS[b.subject]} 「${b.title}」 ${
+          withUnit(b.unit, b.total_units)
+        }`
+      );
+      return `같은 이름의 교재가 여러 개 있어요.\n${
+        lines.join("\n")
+      }\n\n어느 교재인가요? 총 분량으로 알려 주세요.`;
+    }
+    case "date": {
+      const first = draft.title
+        ? `「${draft.title}」 목표 완독일을 정할게요.`
+        : "목표 완독일을 정할게요.";
+      return `${first}\n\n언제까지 끝내고 싶나요? 예) 12월 31일`;
+    }
+    case "round_next":
+      return `「${reason.book.title}」 ${
+        reason.round - 1
+      }회독은 이미 끝났어요.\n\n${reason.round}회독 목표일로 정할까요?`;
+    case "round_past":
+      return `${reason.said}회독은 이미 지났어요.\n\n${reason.suggest}회독 목표일로 정할까요?`;
+    case "date_problem":
+      return problemText(reason.problem);
+  }
+}
+
+export function targetConfirmText(
+  book: TargetBook,
+  round: number,
+  date: string,
+  amount: number,
+  tight: boolean,
+  raiseRounds: number | null,
+): string {
+  let text = `이렇게 정할까요?\n「${book.title}」 ${round}회독을 ${
+    monthDayLabel(date)
+  }까지 끝내고, 내일부터 하루 ${withUnit(book.unit, amount)}씩 해요.`;
+  if (raiseRounds !== null) {
+    text += `\n목표 회독을 ${raiseRounds}회독으로 올려요.`;
+  }
+  if (tight) {
+    text += "\n\n하루 분량이 빡빡할 수 있어요. 그래도 이 날짜로 정할까요?";
+  }
+  return text;
+}
+
+export const TARGET_EDIT_TEXT =
+  "어떤 걸 고칠까요? 예) 2회독이야, 12월 31일로 해줘";
+
+export const TARGET_EXPIRED_TEXT =
+  "이 확인은 끝났어요. 목표일을 정할 교재를 다시 말해 주세요.";
+
+export function targetSavedText(
+  book: TargetBook,
+  round: number,
+  date: string,
+  tomorrow: { start_unit: number; end_unit: number } | null,
+  skipped: "no_exam" | "exam_passed" | "failed" | null,
+): string {
+  const first = `「${book.title}」 ${round}회독 목표일을 ${
+    monthDayLabel(date)
+  }로 정했어요.`;
+  switch (skipped) {
+    case null: {
+      const base = "시험 전날까지 분량을 다시 나눴어요.";
+      const second = tomorrow
+        ? `${base} 내일은 ${
+          rangeLabel(book.unit, tomorrow.start_unit, tomorrow.end_unit)
+        }예요.`
+        : base;
+      return `${first}\n\n${second}`;
+    }
+    case "no_exam":
+      return `${first}\n\n시험일을 정하면 분량을 나눠 드려요. 메뉴의 '공부 설정 변경'에서 정할 수 있어요.`;
+    case "exam_passed":
+      return `${first}\n\n시험일이 이미 지나서 분량은 나누지 않았어요. 시험일을 바꾸면 나눠 드려요. 메뉴의 '공부 설정 변경'에서 바꿀 수 있어요.`;
+    case "failed":
+      return `${first}\n\n분량은 아직 다시 나누지 못했어요. 목표일을 한 번 더 말해 주시면 다시 나눠요.`;
+  }
+}
