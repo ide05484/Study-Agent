@@ -71,9 +71,22 @@
    - 이미 끝난 회독을 말했으면 그 회독은 끝났다고 알리고 지금/다음 회독을 제안한다.
    - 목표 회독 수(`target_rounds`)보다 큰 회독을 정하면 `target_rounds`를 그 값으로 올린다. 올리지 않으면 `plan.ts`가 그 회독 분량을 나누지 않는다.
    - 남은 분량은 그 회독의 남은 분량이다. 다음 회독을 이미 일부 했으면 남은 분량만 나뉜다(`plan.ts`가 이미 그렇게 한다).
-5. 날짜를 검사한다. **내일 이상**, **시험 전날 이하**, **앞 회독의 정해진 목표일보다 늦게**. 어기면 이유를 말하고 다시 묻는다. 시험일이 없으면 위 상한은 보지 않고, 저장은 하되 분량은 나누지 못한다고 알린다.
-6. 확인 문구 + 응/아니 칩. 문구에 **내일부터의 하루 분량**을 넣는다. 빡빡하면(아래) 한 줄 더 붙여 재확인한다.
+5. 날짜를 검사한다. **내일 이상**, **시험 전날 이하**, **앞 회독의 정해진 목표일보다 늦게**, **뒤 회독의 정해진 목표일보다 이르게**. 어기면 이유(걸린 날짜)를 말하고 다시 묻는다. 시험일이 없으면 시험 관련 상한은 보지 않고, 저장은 하되 분량은 나누지 못한다고 알린다.
+6. 확인 문구 + 응/아니 칩. 문구에 **내일부터의 하루 분량**을 넣는다. 빡빡하면(아래) 한 줄 더 붙여 재확인한다. 목표 회독 수를 올려야 하면 그 줄도 넣어 함께 확인받는다.
 7. "응" → `books.round_targets`(필요하면 `target_rounds`도) 저장 → **그 교재만 내일부터** 다시 나눈다 → 저장 문구(+ 내일 분량). "아니" → 고치는 단계로 돌아가 무엇을 고칠지 묻는다.
+
+### 오늘 분량을 어떻게 지키나
+
+"내일부터"를 그냥 `planBookFromTomorrow`로 돌리면 **오늘 분량이 사라진다**. 계획을 교체하는 DB 함수(`private.replace_daily_tasks_impl`)는 오늘 이후의 미진행 줄을 전부 지우고, 오늘 줄을 다시 넣지 않는 예외는 그 교재에 오늘 `done`·`partial` 줄이 있을 때뿐이다. 아직 체크하지 않은(pending) 오늘 줄은 지워진 뒤 새 계획이 내일부터 시작하므로 빈다. 반대로 오늘 줄을 남기면, 내일부터의 분배가 진도에서 시작해 **같은 범위를 또 나눈다**.
+
+마이그레이션 없이 이렇게 푼다 — 제 판단.
+
+- `replan`이 오늘의 **미진행 줄**도 읽는다(지금은 `done`·`partial` 교재 id만 읽는다).
+- 목표일을 바꾼 교재가 오늘 미진행 줄을 가지고 있으면, 그 줄을 **새 계획에 그대로 다시 넣고**(교체 함수가 지우고 같은 내용을 다시 넣는다) 내일부터의 분배는 그 줄의 끝 다음 단위에서 시작한다. 시작 위치는 `planBookFromTomorrow`에 `current_round`·`current_unit`만 그 위치로 바꾼 교재를 넘겨 맞춘다(`plan.ts`는 `completedUnits`만 보므로 고치지 않는다).
+- 오늘 줄이 이미 `done`·`partial`이면 지금 동작 그대로다(진도에 반영돼 있고, 교체 함수가 오늘 줄을 건드리지 않는다).
+- 오늘 줄을 못 끝내면 그 차이는 다음 새벽 재분배가 진도를 보고 맞춘다(규칙 4의 "그날 보고한 분량은 새벽 재분배가 반영한다").
+
+그래서 DB 함수·`plan.ts`는 그대로고, `_shared/replan.ts`만 옵션(`fromTomorrowBookIds`)과 미진행 줄 이어 붙이기를 더한다.
 
 ### 없는 교재
 
@@ -87,6 +100,14 @@
 
 `Frontend/src/libs/welcome.ts`의 첫 메시지에 한 줄을 더한다: 주어진 분량은 끝까지 마치기 위한 최소 분량이고 더 해도 된다(규칙 5). **오늘 분량이 있는 날만** 붙인다(분량이 없으면 뜻이 없다) — 제 판단. 매일 같은 문장이 붙는 게 거슬리면 응원 문구처럼 돌려 쓰거나 며칠만 보여 주는 쪽으로 바꿀 수 있다.
 
+### 그 밖에 정한 것 (모두 제 판단)
+
+- **하루 분량 계산**: 확인 문구의 분량은 단순 나눗셈(그 회독의 남은 분량 ÷ 내일부터 목표일까지의 날 수, 올림)이고 빡빡함 판정도 이 값으로 한다. 저장 뒤 문구의 분량은 **실제 계획의 내일 줄**을 쓴다. `planBook`은 하루 최소 분량(`daily_amount`)과 마지막 주 상한까지 보므로 실제 분량이 더 클 수 있는데, 그 두 경우 모두 "보여 준 값보다 많다"는 쪽이라 사용자를 속이지 않는다. 미리보기를 위해 `planBook`을 한 번 더 돌리는 길은 D-8 조회까지 끌고 와야 해서 접었다.
+- **뒤 회독 목표일 충돌**: 거부하고 다시 묻는다. 설정 화면의 검증(`isRoundTargetsValid`)은 그 회독 이후가 순서대로 늘어나야 저장을 허용하므로, 채팅으로 어긋난 값을 넣으면 사용자가 설정 화면에서 목표일을 못 고치는 상태에 빠진다. `plan.ts`는 어긋난 기한을 조용히 밀어 계획은 돌지만 보여 준 분량과 달라진다.
+- **목표 회독 수(`target_rounds`) 올리기**: 조용히 올리지 않고 확인 문구에 한 줄로 넣어 함께 확인받는다. 그 교재의 남은 총 분량이 늘어 다른 회독의 하루 분량까지 달라지기 때문이다. "아니"를 누르면 고치는 단계로 가서 다른 회독을 말할 수 있다.
+- **목표일 메시지의 숫자를 학습 기록으로 저장하지 않기**: `book_target`도 `book_add`처럼 `inferBook = false`로 두고, 분석 지침에 "목표일 메시지의 총 분량·회독은 `entries`에 넣지 않는다"를 적는다. "보건행정 기본서 60회, 1회독"의 60·1이 진도로 저장되면 `current_unit`이 틀어져 계획 전체가 어긋난다. 글에 분명한 분량 보고가 함께 있으면(`entries`가 남으면) 지금 구조대로 저장되고, 답은 목표일 확인 문구다(교재 추가 경로와 같다).
+- **`schedule` 의도와의 경계**: 교재를 지목하고 목표일을 정하거나 미루려는 말이면 `book_target`이고, 날짜를 말하지 않았으면 날짜를 되묻는다. 교재 없이 일정 전반을 말하면 지금처럼 `schedule` 안내다. 분석 지침에 이 경계를 적는다.
+
 ### 손대는 자리
 
 | 파일 | 할 일 |
@@ -98,8 +119,9 @@
 | `chat/actions.ts` | `BookTargetAction` 추가, `parseAction`·`isConfirmAction`·`studyTimeAskAction`에 반영 |
 | `chat/bookDraft.ts` | `BookAddAction.target` 선택 항목, 확인·저장 문구에 목표일 한 줄 |
 | `chat/index.ts` | `buildReply`에 `book_target` 분기, `answerConfirm`에 `book_target` 저장 분기 |
-| `chat/db.ts` | `BOOK_COLUMNS`에 `round_targets`, `saveRoundTarget(bookId, targets, targetRounds)`, `insertBook`에 `round_targets` |
-| `_shared/replan.ts` | 세 번째 인자를 옵션 객체로 바꾼다: `replan(sb, userId, { writer, fromTomorrowBookIds })`. 부르는 곳 3군데(`plan-generator`, `chat`, `dawn-replan`) 수정 |
+| `chat/db.ts` | `BOOK_COLUMNS`에 `round_targets`·`daily_amount`, `saveRoundTarget(bookId, targets, targetRounds)`, `insertBook`에 `round_targets` |
+| `_shared/replan.ts` | 세 번째 인자를 옵션 객체로 바꾼다: `replan(sb, userId, { writer, fromTomorrowBookIds })`. 오늘의 미진행 줄을 읽어 그 교재 줄을 이어 붙이고 시작 위치를 올린다. 부르는 곳 3군데(`plan-generator`, `chat`, `dawn-replan`) 수정 |
+| `_shared/replan_test.ts` | 오늘 줄 이어 붙이기와 시작 위치(겹치지 않음)를 덮는다 |
 | `Frontend/src/libs/welcome.ts` + 테스트 | '최소 분량' 한 줄 |
 | `interfaces/chat.ts` | 화면이 읽는 `ChatAction`에 `book_target` 추가(칩을 띄우려면 필요) |
 | 문서 | `SERVICE_FLOW.md`, `CLAUDE.md`(chat 설명), 로드맵 체크, `History/` |
