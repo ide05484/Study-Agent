@@ -5,6 +5,10 @@
 // 나누는 규칙은 plan.ts의 planBook을 따른다(회독별 목표일, 하루 최소 분량, 마지막 주 상한).
 // 이미 진행한 계획(done/partial)은 그대로 두고, 지난 날짜의 미진행 계획은 skipped(못 해서 뒤로 넘김)로 바꾼다.
 // 오늘 이미 분량을 끝낸(done/partial) 교재는 내일부터 나눈다(planBookFromTomorrow). 오늘 분량이 또 생기지 않게 한다.
+// options.fromTomorrowBookIds에 든 교재(채팅으로 회독 목표일만 바꾼 교재)도 내일부터 나눈다. 그런데 오늘 줄을 끝낸 게
+// 아니라서, DB 함수가 오늘의 미진행 줄을 지우면 오늘 분량이 사라지고, 지우지 않고 내일을 원래 진도에서 시작하면
+// 같은 범위가 두 번 나온다. 그래서 그 교재의 오늘 미진행 줄은 그대로 다시 넣고, 내일 분배는 그 줄의 끝 위치를
+// 진도(current_round·current_unit)로 삼아 시작한다. 오늘 줄이 done·partial이면 위의 규칙대로 내일부터만 나눈다.
 // 오류는 Error를 던진다.
 // 모든 조회는 userId로 직접 거른다. 로그인 사용자 클라이언트는 RLS도 걸리지만, 새벽 배치(서비스 권한)는 RLS가 없어
 // 여기 필터가 한 사용자의 데이터만 읽게 하는 유일한 경계다. 조회를 추가할 때 사용자 조건을 빠뜨리지 않는다.
@@ -12,6 +16,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, diffDays, studyDayKey } from "./date.ts";
 import {
+  completedUnits,
   LAST_WEEK_DAYS,
   type PlanBook,
   planBook,
@@ -43,14 +48,26 @@ interface D8Row {
   end_unit: number;
 }
 
+interface TodayRow extends D8Row {
+  round: number;
+  status: string;
+}
+
 // 계획을 교체하는 DB 함수를 고른다. own은 로그인 사용자(auth.uid()), service는 사용자 id를 받는 service_role 전용 함수
 export type ReplanWriter = "own" | "service";
+
+export interface ReplanOptions {
+  writer?: ReplanWriter; // 기본 own
+  // 오늘 미진행 줄은 그대로 두고 내일부터 나눌 교재 id (회독 목표일만 바뀐 교재)
+  fromTomorrowBookIds?: readonly string[];
+}
 
 export async function replan(
   sb: SupabaseClient,
   userId: string,
-  writer: ReplanWriter = "own",
+  options: ReplanOptions = {},
 ): Promise<ReplanResult> {
+  const writer = options.writer ?? "own";
   const { data: profile, error: profileError } = await sb
     .from("profiles")
     .select("exam_date, timezone")
@@ -100,33 +117,68 @@ export async function replan(
     }
   }
 
-  // 오늘 이미 끝낸(done/partial) 분량이 있는 교재
-  const { data: doneToday, error: doneError } = await sb
+  // 오늘 줄. done·partial이 있는 교재는 내일부터 나누고, 미진행(pending) 줄은 fromTomorrowBookIds 교재에서만 쓴다
+  const { data: todayData, error: todayError } = await sb
     .from("daily_tasks")
-    .select("book_id")
+    .select("book_id, round, start_unit, end_unit, status")
     .eq("user_id", userId)
-    .eq("task_date", today)
-    .in("status", ["done", "partial"]);
-  if (doneError) throw new Error(doneError.message);
+    .eq("task_date", today);
+  if (todayError) throw new Error(todayError.message);
+  const todayRows = todayData as TodayRow[];
   const doneBookIds = new Set(
-    (doneToday as { book_id: string }[]).map((row) => row.book_id),
+    todayRows
+      .filter((row) => row.status === "done" || row.status === "partial")
+      .map((row) => row.book_id),
   );
+  const fromTomorrowIds = new Set(options.fromTomorrowBookIds ?? []);
 
-  const tasks: PlannedTask[] = (books as BookRow[]).flatMap((book) =>
-    (doneBookIds.has(book.id) ? planBookFromTomorrow : planBook)(book, {
+  const tasks: PlannedTask[] = (books as BookRow[]).flatMap((book) => {
+    const planOptions = {
       days,
       targetDays: book.round_targets.map((date) =>
         date ? diffDays(today, date) : null
       ),
       lastWeekCap: caps.get(book.id) ?? null,
-    }).map((task) => ({
-      book_id: task.book_id,
+    };
+    const toPlanned = (
+      task: {
+        round: number;
+        start_unit: number;
+        end_unit: number;
+        day: number;
+      },
+    ) => ({
+      book_id: book.id,
       task_date: addDays(today, task.day),
       round: task.round,
       start_unit: task.start_unit,
       end_unit: task.end_unit,
-    }))
-  );
+    });
+
+    if (doneBookIds.has(book.id)) {
+      return planBookFromTomorrow(book, planOptions).map(toPlanned);
+    }
+    if (!fromTomorrowIds.has(book.id)) {
+      return planBook(book, planOptions).map(toPlanned);
+    }
+    // 오늘 미진행 줄은 그대로 두고, 내일은 그 줄의 끝 다음 단위부터 나눈다
+    const kept = todayRows.filter(
+      (row) => row.book_id === book.id && row.status === "pending",
+    );
+    const keptEnd = Math.max(
+      completedUnits(book),
+      ...kept.map((row) => (row.round - 1) * book.total_units + row.end_unit),
+    );
+    const advanced: PlanBook = {
+      ...book,
+      current_round: Math.floor(keptEnd / book.total_units) + 1,
+      current_unit: keptEnd % book.total_units,
+    };
+    return [
+      ...kept.map((row) => toPlanned({ ...row, day: 0 })),
+      ...planBookFromTomorrow(advanced, planOptions).map(toPlanned),
+    ];
+  });
 
   const inserted = await replaceTasks(sb, userId, writer, today, tasks);
 
