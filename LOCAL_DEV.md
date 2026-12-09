@@ -45,12 +45,28 @@ cd ../Frontend && npm install
    VAPID_PUBLIC_KEY=
    VAPID_PRIVATE_KEY=
    VAPID_SUBJECT=
+   DAWN_REPLAN_SECRET=
    ```
+   `DAWN_REPLAN_SECRET`은 새벽 재분배 배치가 쓰는 값이다. 무작위 32바이트를 직접 만들어 넣는다(예: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`). 비어 있으면 `dawn-replan`이 모든 요청을 401로 거절한다.
    ```bash
    npm run secrets:set
    npm run functions:deploy
    ```
-5. 대시보드 → Authentication → URL Configuration
+5. 새벽 재분배 예약이 쓰는 Vault 값 두 개를 넣는다(프로젝트마다 1회). 마이그레이션의 `cron.schedule`은 이 두 값을 이름으로 읽고, 하나라도 없으면 매시간 아무것도 하지 않는다.
+   - `dawn_replan_url`: `https://<ref>.supabase.co/functions/v1/dawn-replan` (https여야 한다)
+   - `dawn_replan_secret`: 위 `.env`의 `DAWN_REPLAN_SECRET`과 같은 값
+
+   SQL 문장을 임시 파일에 적어 실행한 뒤 파일을 지운다(값이 셸 기록에 남지 않게).
+   ```sql
+   select vault.create_secret('https://<ref>.supabase.co/functions/v1/dawn-replan', 'dawn_replan_url');
+   select vault.create_secret('<DAWN_REPLAN_SECRET 값>', 'dawn_replan_secret');
+   ```
+   ```bash
+   npx supabase db query --linked --file <임시 파일>
+   ```
+   확인은 `select name from vault.secrets;`(값은 보지 않는다)와 `select jobname, schedule from cron.job;`(→ `dawn-replan`, `10 * * * *`)으로 한다.
+
+6. 대시보드 → Authentication → URL Configuration
    - Site URL: `http://localhost:5173`
    - Redirect URLs: `http://localhost:5173`
 
@@ -113,6 +129,18 @@ PWA(서비스워커, 설치, 푸시)는 `npm run dev`에서는 동작하지 않�
 - Edge Function 로그는 대시보드 → Edge Functions → 함수 선택 → Logs에서 본다.
 - `chat` 답변 속도는 로그에서 `"call":"timing"` 줄로 본다. 요청 하나에 한 줄이고 `path`(`reply` GPT 답변 / `fixed` 정해진 문구 / `chip` / `limit` / `superseded` / `failed`), `total`(ms), `stages`(`load`·`insert`·`bundle`·`analyze`·`claim`·`save`·`context`·`reply`·`store`, 스트림이면 요청 시작부터 첫 조각까지의 `first_delta`)가 들어 있다. 토큰 사용량은 `"call":"analyze"`·`"call":"reply"` 줄이다. 로그 보관 기간이 짧으니(개발 프로젝트는 하루 정도) 측정은 쓰고 나서 바로 모은다.
 - Edge Function의 순수 로직(`_shared/plan.ts` 등)은 `npm test`(deno test)로 확인한다.
+
+### 새벽 재분배 확인
+
+`dawn-replan`은 사용자 시간대로 새벽 2~3시대인 사용자만 처리한다. 새벽을 기다리지 않고 확인하려면 테스트 계정의 시간대를 "지금이 2시대인 시간대"로 잠시 바꾼다(확인용 우회 경로는 두지 않았다).
+
+1. 비밀 값 없이, 또 틀린 값으로 불러 401이 오는지 본다(이때는 DB를 읽지 않는다).
+   ```bash
+   curl -i -X POST "https://<ref>.supabase.co/functions/v1/dawn-replan" -H "x-dawn-replan-secret: wrong"
+   ```
+2. 올바른 값으로 부르면 `{"due":n,"ok":n,"failed":n}` 요약이 온다. 낮에 부르면 때가 된 사용자가 없어 `due: 0`이다.
+3. 테스트 계정의 `profiles.timezone`을 지금이 현지 2시대인 값으로 바꾸고 `last_replanned_on`을 비운 뒤 부른다. 확인할 것: 지난 `pending`이 `skipped`로 바뀌고 오늘부터 다시 나뉜다, `done`·`partial` 줄은 그대로다, `last_replanned_on`이 갱신된다, 같은 시간대에 다시 불러도 `due: 0`이다. 끝나면 시간대를 되돌린다.
+4. 함수 로그에서 `{"call":"dawn_replan",…}` 요약 한 줄을 본다. 예약 실행 기록은 `select * from cron.job_run_details order by start_time desc limit 5;`, HTTP 응답은 `select id, status_code from net._http_response order by id desc limit 5;`로 본다.
 
 ### Mock 공부 데이터
 
