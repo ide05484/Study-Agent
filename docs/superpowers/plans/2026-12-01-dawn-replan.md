@@ -190,4 +190,4 @@ select cron.schedule(
 - [x] **Step 7: 문서** — SERVICE_FLOW(2.1의 이월 문장, 4.2, 하루 경계, 6장 재분배 시점), CLAUDE.md(Edge Functions에 `dawn-replan`, `plan-generator` 설명, "아직 없다" 문장), LOCAL_DEV(비밀 값·Vault 넣는 법, 확인 방법), DEPLOY(첫 운영 배포 때 Vault 두 값과 함수 비밀 값이 필수이고 빠지면 어떻게 되는지), 묶음 C1 설계, 로드맵, History.
 - [x] **Step 8: 계획 범위 최종 리뷰** — task-reviewer와 code-reviewer에게 같은 diff(`develop..feature/dawn_replan`)를 맡기고, 지적은 한 번에 고쳐 범위 재리뷰한다.
 - [x] **Step 9: 커밋** — `docs: 새벽 재분배 문서 반영`
-- [ ] **Step 10: 다음 날 아침 확인** — `cron.job_run_details`(실행), `net._http_response`(200), 함수 로그의 `dawn_replan` 요약, 실제 사용자의 `last_replanned_on`이 그날 공부 날짜인지, 전날 못 끝낸 분량이 다시 나뉘었는지. History에 적고, 어긋나면 원인을 찾는다.
+- [ ] **Step 10: 다음 날 아침 확인** — (`cron.job_run_details` 실행과 `net._http_response` 200은 2026-12-09에 확인 완료) 함수 로그의 `dawn_replan` 요약, 실제 사용자의 `last_replanned_on`이 그날 공부 날짜인지, 전날 못 끝낸 분량이 다시 나뉘었는지. History에 적고, 어긋나면 원인을 찾는다.
