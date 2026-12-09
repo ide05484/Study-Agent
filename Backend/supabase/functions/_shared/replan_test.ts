@@ -13,6 +13,7 @@ interface Filter {
 interface QueryCall {
   table: string;
   filters: Filter[]; // eq·in 조건을 부른 순서대로
+  columns: string[]; // select에 적은 컬럼
 }
 
 interface RpcCall {
@@ -26,18 +27,32 @@ interface FakeData {
   dailyTasks: unknown[];
 }
 
-// from(table) 체인(select·eq·in·single, await 가능)과 rpc를 흉내 내고 호출을 기록하는 가짜 클라이언트
+// 실제 PostgREST처럼 select에 적은 컬럼만 남긴다
+function pick(row: unknown, columns: string[]): unknown {
+  if (columns.length === 0) return row;
+  const record = row as Record<string, unknown>;
+  return Object.fromEntries(
+    columns.filter((column) => column in record).map((
+      column,
+    ) => [column, record[column]]),
+  );
+}
+
+// from(table) 체인(select·eq·in·single, await 가능)과 rpc를 흉내 내고 호출을 기록하는 가짜 클라이언트.
+// select에 적은 컬럼만 돌려주므로, 코드가 select에 없는 컬럼을 쓰면 테스트가 깨진다
 function createFake(data: FakeData) {
   const queries: QueryCall[] = [];
   const rpcs: RpcCall[] = [];
 
   const client = {
     from(table: string) {
-      const call: QueryCall = { table, filters: [] };
+      const call: QueryCall = { table, filters: [], columns: [] };
       queries.push(call);
       let single = false;
       const result = () => {
-        if (table === "profiles") return { data: data.profile, error: null };
+        if (table === "profiles") {
+          return { data: pick(data.profile, call.columns), error: null };
+        }
         const rows = table === "books" ? data.books : data.dailyTasks;
         // 행이 가진 컬럼의 조건만 적용한다(user_id처럼 행에 없는 컬럼은 건너뛴다)
         const matched = rows.filter((row) =>
@@ -49,10 +64,14 @@ function createFake(data: FakeData) {
               : record[f.column] === f.value;
           })
         );
-        return { data: single ? matched[0] : matched, error: null };
+        const picked = matched.map((row) => pick(row, call.columns));
+        return { data: single ? picked[0] : picked, error: null };
       };
       const builder = {
-        select: () => builder,
+        select: (columns: string) => {
+          call.columns = columns.split(",").map((column) => column.trim());
+          return builder;
+        },
         eq: (column: string, value: unknown) => {
           call.filters.push({ column, value });
           return builder;
@@ -365,4 +384,99 @@ Deno.test("replan: 옵션이 없으면 오늘 미진행 줄을 그대로 넣지 
     0,
   );
   assertEquals(covered, 100);
+});
+
+Deno.test("replan: 오늘 줄이 진도와 떨어져 있으면 보존하지 않고 오늘부터 다시 나눈다", async () => {
+  // 진도 0인데 며칠 전 계획이 남아 오늘 줄이 11–15다. 1–10이 사라지면 안 된다
+  const { sb, rpcs } = withToday([{ start: 11, end: 15, status: "pending" }]);
+
+  await replan(sb, "user-a", { fromTomorrowBookIds: ["book-1"] });
+
+  const tasks = plannedTasks(rpcs[0]);
+  assertEquals(tasks[0].task_date, today());
+  assertEquals(tasks[0].start_unit, 1);
+  const covered = tasks.flatMap((task) =>
+    Array.from(
+      { length: task.end_unit - task.start_unit + 1 },
+      (_, i) => `${task.round}:${task.start_unit + i}`,
+    )
+  );
+  assertEquals(covered.length, 100);
+  assertEquals(new Set(covered).size, 100);
+});
+
+Deno.test("replan: 줄 사이에 빈 칸이 있으면 보존하지 않는다", async () => {
+  const { sb, rpcs } = withToday([
+    { start: 1, end: 5, status: "pending" },
+    { start: 8, end: 10, status: "pending" },
+  ]);
+
+  await replan(sb, "user-a", { fromTomorrowBookIds: ["book-1"] });
+
+  const tasks = plannedTasks(rpcs[0]);
+  const covered = tasks.reduce(
+    (sum, task) => sum + task.end_unit - task.start_unit + 1,
+    0,
+  );
+  assertEquals(covered, 100);
+  assertEquals(tasks[0].start_unit, 1);
+  // 오늘 줄이 1–5로 쪼개 남지 않고 새로 나눈 한 벌뿐이다
+  assertEquals(
+    tasks.filter((task) => task.start_unit === 1).length,
+    1,
+  );
+});
+
+Deno.test("replan: 진도가 오늘 줄보다 앞서면 오늘부터 진도 다음 단위에서 나눈다", async () => {
+  const { sb, rpcs } = withToday(
+    [{ start: 1, end: 5, status: "pending" }],
+    { current_unit: 20 },
+  );
+
+  await replan(sb, "user-a", { fromTomorrowBookIds: ["book-1"] });
+
+  const tasks = plannedTasks(rpcs[0]);
+  assertEquals(tasks[0].task_date, today());
+  assertEquals(tasks[0].start_unit, 21);
+  const covered = tasks.reduce(
+    (sum, task) => sum + task.end_unit - task.start_unit + 1,
+    0,
+  );
+  assertEquals(covered, 80);
+});
+
+Deno.test("replan: 이어진 오늘 줄이 목표 회독의 끝이면 보존 줄만 남고 내일 분배는 없다", async () => {
+  const { sb, rpcs } = withToday(
+    [{ start: 96, end: 100, status: "pending" }],
+    { current_unit: 95 },
+  );
+
+  await replan(sb, "user-a", { fromTomorrowBookIds: ["book-1"] });
+
+  assertEquals(plannedTasks(rpcs[0]), [
+    {
+      book_id: "book-1",
+      task_date: today(),
+      round: 1,
+      start_unit: 96,
+      end_unit: 100,
+    },
+  ]);
+});
+
+Deno.test("replan: select에 적은 컬럼만 쓴다(오늘 줄 조회는 round를 포함한다)", async () => {
+  const { sb, queries } = withToday([{ start: 1, end: 5, status: "pending" }]);
+
+  await replan(sb, "user-a", { fromTomorrowBookIds: ["book-1"] });
+
+  const todayQuery = queries.find((q) =>
+    q.table === "daily_tasks" &&
+    q.filters.some((f) => f.column === "task_date")
+  );
+  assert(todayQuery);
+  for (
+    const column of ["book_id", "round", "start_unit", "end_unit", "status"]
+  ) {
+    assert(todayQuery.columns.includes(column), column);
+  }
 });
