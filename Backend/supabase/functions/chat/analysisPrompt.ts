@@ -87,15 +87,18 @@ function pendingBlock(pending: BookDraft): string {
 }
 
 function targetPendingBlock(pending: BookTargetDraft): string {
+  const bookKnown = pending.title !== null || pending.book_id !== null;
   const missing = [
-    pending.title === null && pending.book_id === null ? "교재" : null,
+    bookKnown ? null : "교재",
     pending.date === null ? "날짜" : null,
   ].filter((m) => m !== null);
   return `
 
-받아 두는 목표일(아직 저장 전): 교재 ${pending.title ?? "없음"} | 총량 ${
-    pending.total_units ?? "없음"
-  } | 회독 ${pending.round ?? "없음"} | 날짜 ${pending.date ?? "없음"}
+받아 두는 목표일(아직 저장 전): 교재 ${
+    pending.title ?? (pending.book_id ? "지정됨" : "없음")
+  } | 총량 ${pending.total_units ?? "없음"} | 회독 ${
+    pending.round ?? "없음"
+  } | 날짜 ${pending.date ?? "없음"}
 빠진 항목: ${missing.length > 0 ? missing.join(", ") : "없음"}
 이 메시지가 받아 두는 목표일을 채우거나 고치는 말이면 intent는 book_target이고, 바꾸는 항목만 target에 넣는다. 목표일과 상관없는 말이면 원래 intent를 고르고 target은 null이다.`;
 }
@@ -120,6 +123,7 @@ intent (하나만 고른다)
 - book_add: 새 교재를 추가하려 하거나, 받아 두는 교재에 답한다
 - book_target: 교재 하나를 언제까지 끝내겠다고 말하거나 그 목표일을 미루려 한다, 받아 두는 목표일에 답한다
   교재를 지목하고 목표일을 정하거나 미루려는 말이면 book_target, 교재 없이 일정 전반을 말하면 schedule.
+  교재 목록에 없는 새 교재면 book_add, 목록에 있는 교재의 목표 완독일이면 book_target.
 - usage: 이 앱(채팅)을 어떻게 쓰는지 묻는다
 - question: 공부법, 성적, 고민 질문과 그 밖의 모든 메시지
 
@@ -158,7 +162,7 @@ book: 새 교재를 추가하려는 말이거나 아래 "받아 두는 교재"�
 target: 교재 하나의 목표 완독일을 말하는 말이거나 아래 "받아 두는 목표일"에 답하는 말일 때만 채운다. 아니면 null.
 - 말한 항목만 채우고 나머지는 null.
 - book_id: 아래 교재 목록의 id 중 하나. 어느 교재인지 알 수 없으면 null.
-- title: 말한 교재 이름. 20자 안으로 줄인다.
+- title: 말한 교재 이름. 교재 목록에 있는 교재면 목록의 제목 그대로 쓴다.
 - total_units: 같은 이름의 교재를 가를 때 쓴다. 말한 총 분량("60회")만, 말하지 않았으면 null.
 - round: 몇 회독의 목표일인지 말했을 때만 숫자, 아니면 null.
 - date: 오늘 날짜를 기준으로 YYYY-MM-DD로 바꿔 넣는다. "12월 31일"처럼 연도가 없으면 오늘 이후 가장 가까운 그 날짜다. 말하지 않았으면 null.

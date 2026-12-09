@@ -142,3 +142,34 @@ Deno.test("analysisInstructions: 교재 목록에 총 분량이 보인다", () =
   const t = analysisInstructions([book], args[0], null, null, false);
   assertStringIncludes(t, "b1 | 보건행정 | 보건행정 기본서 | 1/2회독 15/60회");
 });
+
+Deno.test("analysisInstructions: 목표일 초안에 book_id만 있으면 교재는 지정됨", () => {
+  const t = analysisInstructions(
+    [],
+    args[0],
+    { target: { ...targetDraft, title: null, total_units: null } },
+    null,
+    false,
+  );
+  assertStringIncludes(t, "교재 지정됨");
+  assertStringIncludes(t, "빠진 항목: 날짜");
+  const none = analysisInstructions(
+    [],
+    args[0],
+    { target: { ...targetDraft, book_id: null, title: null } },
+    null,
+    false,
+  );
+  assertStringIncludes(none, "교재 없음");
+  assertStringIncludes(none, "빠진 항목: 교재, 날짜");
+});
+
+Deno.test("analysisInstructions: book_add와 book_target 경계, title은 목록 제목 그대로", () => {
+  const t = analysisInstructions([], args[0], null, null, false);
+  assertStringIncludes(
+    t,
+    "교재 목록에 없는 새 교재면 book_add, 목록에 있는 교재의 목표 완독일이면 book_target",
+  );
+  assertStringIncludes(t, "목록의 제목 그대로");
+  assertEquals(t.includes("title: 말한 교재 이름. 20자"), false);
+});
