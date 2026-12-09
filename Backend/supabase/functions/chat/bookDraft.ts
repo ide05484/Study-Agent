@@ -7,6 +7,8 @@ import {
   withUnit,
 } from "../_shared/units.ts";
 import type { BookRef } from "./analysis.ts";
+// bookTarget.ts도 이 파일의 isRecord·toRounds를 가져온다. 서로 함수만 쓰고 맨 위에서 부르지 않아 순환해도 안전하다
+import { toTargetDate } from "./bookTarget.ts";
 
 export const MAX_CHAT_TOTAL_UNITS = 1000;
 export const MAX_TITLE_LENGTH = 20;
@@ -33,10 +35,17 @@ export interface CompleteDraft {
 
 export type BookAddStep = "ask" | "confirm" | "edit";
 
+// 교재를 추가하면서 함께 정한 회독 목표일. 없으면 칸 자체가 없다
+export interface BookAddTarget {
+  round: number;
+  date: string;
+}
+
 export interface BookAddAction {
   kind: "book_add";
   step: BookAddStep;
   draft: BookDraft;
+  target?: BookAddTarget | null;
 }
 
 // amount는 단위나 총량이 빠졌다는 뜻
@@ -139,12 +148,21 @@ export function completeDraft(d: BookDraft): CompleteDraft | null {
   return { subject, title, unit, total_units, target_rounds };
 }
 
-// DB jsonb는 믿지 않는다. 틀린 항목은 null(회독은 1)로 돌린다
+// 회독과 날짜가 모두 맞아야 받는다. 하나라도 틀리면 null
+function parseBookAddTarget(v: unknown): BookAddTarget | null {
+  if (!isRecord(v)) return null;
+  const round = toRounds(v.round);
+  const date = toTargetDate(v.date);
+  return round !== null && date !== null ? { round, date } : null;
+}
+
+// DB jsonb는 믿지 않는다. 틀린 항목은 null(회독은 1)로 돌린다. target이 틀리면 칸을 두지 않는다
 export function parseBookAddAction(v: unknown): BookAddAction | null {
   if (!isRecord(v) || v.kind !== "book_add") return null;
   const step = STEPS.find((s) => s === v.step);
   if (!step) return null;
   const d = isRecord(v.draft) ? v.draft : {};
+  const target = parseBookAddTarget(v.target);
   return {
     kind: "book_add",
     step,
@@ -155,6 +173,7 @@ export function parseBookAddAction(v: unknown): BookAddAction | null {
       total_units: toTotalUnits(d.total_units),
       target_rounds: toRounds(d.target_rounds) ?? 1,
     },
+    ...(target ? { target } : {}),
   };
 }
 

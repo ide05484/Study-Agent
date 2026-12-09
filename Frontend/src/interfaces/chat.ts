@@ -12,11 +12,35 @@ export interface BookDraft {
   target_rounds: number
 }
 
+// 교재를 추가하면서 함께 정한 회독 목표일 (백엔드 chat/bookDraft.ts의 BookAddTarget과 같은 모양)
+export interface BookAddTarget {
+  round: number
+  date: string
+}
+
 // 코치 메시지에 붙는 다음 동작. confirm이면 응/아니 칩을 보인다
 export interface BookAddAction {
   kind: 'book_add'
   step: 'ask' | 'confirm' | 'edit'
   draft: BookDraft
+  target?: BookAddTarget | null
+}
+
+// 채팅으로 교재의 회독 목표일을 정하는 중의 초안. 아직 못 정한 항목은 null (백엔드 chat/bookTarget.ts와 같은 모양)
+export interface BookTargetDraft {
+  book_id: string | null
+  title: string | null
+  total_units: number | null
+  round: number | null
+  // YYYY-MM-DD
+  date: string | null
+}
+
+// 교재 회독 목표일 정하기. confirm이면 응/아니 칩을 보인다
+export interface BookTargetAction {
+  kind: 'book_target'
+  step: 'ask' | 'confirm' | 'edit'
+  draft: BookTargetDraft
 }
 
 // 공부 마무리 확인(응/아니 칩)
@@ -36,7 +60,7 @@ export interface TimeAvailableAskAction {
 }
 
 // 백엔드 chat/actions.ts의 ChatAction과 같은 모양
-export type ChatAction = BookAddAction | WrapUpAction | StudyTimeAskAction | TimeAvailableAskAction
+export type ChatAction = BookAddAction | BookTargetAction | WrapUpAction | StudyTimeAskAction | TimeAvailableAskAction
 
 export interface ChatMessage {
   id: string

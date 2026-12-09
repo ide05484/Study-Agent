@@ -5,5 +5,8 @@ export function isConfirmChipShown(m: ChatMessage, isLast: boolean, readOnly: bo
   if (readOnly || !isLast || m.role !== 'assistant') return false
   const action = m.action
   if (action === null) return false
-  return (action.kind === 'book_add' || action.kind === 'wrap_up') && action.step === 'confirm'
+  return (
+    (action.kind === 'book_add' || action.kind === 'book_target' || action.kind === 'wrap_up') &&
+    action.step === 'confirm'
+  )
 }

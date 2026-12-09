@@ -12,6 +12,7 @@ import {
   isDuplicateTitle,
   mergeDraft,
   missingFields,
+  parseBookAddAction,
   savedText,
   toTitle,
 } from "./bookDraft.ts";
@@ -259,4 +260,32 @@ Deno.test("toTitle: 안의 공백·줄바꿈은 한 칸으로", () => {
   assertEquals(toTitle("봉투\n모의고사"), "봉투 모의고사");
   assertEquals(toTitle("  봉투 \t\n  모의고사 "), "봉투 모의고사");
   assertEquals(toTitle("  \n "), null);
+});
+
+Deno.test("parseBookAddAction: target은 회독과 날짜가 모두 맞을 때만 받는다", () => {
+  const base = { kind: "book_add", step: "confirm", draft: complete };
+  const ok = parseBookAddAction({
+    ...base,
+    target: { round: 2, date: "2026-12-31" },
+  });
+  assertEquals(ok?.target, { round: 2, date: "2026-12-31" });
+  // 없거나 틀리면 칸을 두지 않는다
+  for (
+    const bad of [
+      undefined,
+      null,
+      "x",
+      {},
+      { round: 2 },
+      { date: "2026-12-31" },
+      { round: 0, date: "2026-12-31" },
+      { round: 11, date: "2026-12-31" },
+      { round: 1.5, date: "2026-12-31" },
+      { round: 2, date: "2026-02-30" },
+      { round: 2, date: "12월 31일" },
+    ]
+  ) {
+    const parsed = parseBookAddAction({ ...base, target: bad });
+    assertEquals(parsed !== null && "target" in parsed, false);
+  }
 });
