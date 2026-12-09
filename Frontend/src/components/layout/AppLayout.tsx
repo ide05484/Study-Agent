@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react'
 import { matchPath, Outlet, useLocation } from 'react-router'
-import { useCarryOver } from '../../hooks/useCarryOver.ts'
 import { useProfile } from '../../hooks/useProfile.ts'
 import { formatDateTitle, isDateKey, todayKey } from '../../libs/date.ts'
 import { MENU } from '../../libs/menu.ts'
@@ -13,8 +12,7 @@ import Sidebar from './Sidebar.tsx'
 export default function AppLayout() {
   const profileState = useProfile()
   const examDate = profileState.profile?.exam_date ?? null
-  // 앱을 열 때 지난 날짜에 못 끝낸 분량을 남은 날로 다시 나눈다(목표일 지남 창과 함께 돌아도 DB 잠금으로 차례로 돈다)
-  useCarryOver(examDate)
+  // 못 끝낸 분량을 남은 날로 다시 나누는 일은 서버의 새벽 재분배(dawn-replan)가 한다. 앱을 열 때는 하지 않는다
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const closeSidebar = useCallback(() => setSidebarOpen(false), [])
   const { pathname } = useLocation()
