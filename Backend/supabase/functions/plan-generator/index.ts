@@ -10,8 +10,15 @@ import { replan } from "../_shared/replan.ts";
 export default {
   // 사용자 JWT 필수. ctx.supabase는 RLS가 적용되어 본인 데이터만 다룬다
   fetch: withSupabase({ auth: "user" }, async (_req, ctx) => {
+    const userId = ctx.userClaims?.id;
+    if (!userId) {
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    }
     try {
-      const { tasks: _tasks, ...response } = await replan(ctx.supabase);
+      const { tasks: _tasks, ...response } = await replan(
+        ctx.supabase,
+        userId,
+      );
       return Response.json(response);
     } catch (e) {
       return errorResponse(e instanceof Error ? e.message : String(e));

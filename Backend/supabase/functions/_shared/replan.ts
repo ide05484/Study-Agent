@@ -5,6 +5,8 @@
 // 이미 진행한 계획(done/partial)은 그대로 두고, 지난 날짜의 미진행 계획은 skipped(못 해서 뒤로 넘김)로 바꾼다.
 // 오늘 이미 분량을 끝낸(done/partial) 교재는 내일부터 나눈다(planBookFromTomorrow). 오늘 분량이 또 생기지 않게 한다.
 // 오류는 Error를 던진다.
+// 모든 조회는 userId로 직접 거른다. 로그인 사용자 클라이언트는 RLS도 걸리지만, 새벽 배치(서비스 권한)는 RLS가 없어
+// 여기 필터가 한 사용자의 데이터만 읽게 하는 유일한 경계다. 조회를 추가할 때 사용자 조건을 빠뜨리지 않는다.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { addDays, diffDays, studyDayKey } from "./date.ts";
@@ -40,10 +42,18 @@ interface D8Row {
   end_unit: number;
 }
 
-export async function replan(sb: SupabaseClient): Promise<ReplanResult> {
+// 계획을 교체하는 DB 함수를 고른다. own은 로그인 사용자(auth.uid()), service는 사용자 id를 받는 service_role 전용 함수
+export type ReplanWriter = "own" | "service";
+
+export async function replan(
+  sb: SupabaseClient,
+  userId: string,
+  writer: ReplanWriter = "own",
+): Promise<ReplanResult> {
   const { data: profile, error: profileError } = await sb
     .from("profiles")
     .select("exam_date, timezone")
+    .eq("id", userId)
     .single();
   if (profileError) throw new Error(profileError.message);
 
@@ -52,13 +62,13 @@ export async function replan(sb: SupabaseClient): Promise<ReplanResult> {
 
   // 시험일이 없거나 지났으면 오늘부터의 미진행 계획만 지운다(빈 배열로 교체)
   if (!profile.exam_date) {
-    await replaceTasks(sb, today, []);
+    await replaceTasks(sb, userId, writer, today, []);
     return { generated: 0, days: 0, skipped: "no_exam_date", tasks: [] };
   }
   // 시험 당일은 비우고 전날까지 공부한다
   const days = diffDays(today, profile.exam_date);
   if (days <= 0) {
-    await replaceTasks(sb, today, []);
+    await replaceTasks(sb, userId, writer, today, []);
     return { generated: 0, days: 0, skipped: "exam_passed", tasks: [] };
   }
 
@@ -70,7 +80,8 @@ export async function replan(sb: SupabaseClient): Promise<ReplanResult> {
     .from("books")
     .select(
       "id, total_units, current_unit, current_round, target_rounds, daily_amount, round_targets",
-    );
+    )
+    .eq("user_id", userId);
   if (booksError) throw new Error(booksError.message);
 
   // 마지막 주(D-7 이후)에는 교재별 D-8 분량을 하루 상한으로 넘긴다. D-8은 지난 날이라 계획이 지워지지 않고 남아 있다
@@ -79,6 +90,7 @@ export async function replan(sb: SupabaseClient): Promise<ReplanResult> {
     const { data: d8, error: d8Error } = await sb
       .from("daily_tasks")
       .select("book_id, start_unit, end_unit")
+      .eq("user_id", userId)
       .eq("task_date", addDays(profile.exam_date, -(LAST_WEEK_DAYS + 1)));
     if (d8Error) throw new Error(d8Error.message);
     for (const row of d8 as D8Row[]) {
@@ -91,6 +103,7 @@ export async function replan(sb: SupabaseClient): Promise<ReplanResult> {
   const { data: doneToday, error: doneError } = await sb
     .from("daily_tasks")
     .select("book_id")
+    .eq("user_id", userId)
     .eq("task_date", today)
     .in("status", ["done", "partial"]);
   if (doneError) throw new Error(doneError.message);
@@ -114,23 +127,28 @@ export async function replan(sb: SupabaseClient): Promise<ReplanResult> {
     }))
   );
 
-  const inserted = await replaceTasks(sb, today, tasks);
+  const inserted = await replaceTasks(sb, userId, writer, today, tasks);
 
   // 도중에 지워진 교재의 줄은 DB가 넣지 않으므로, 실제로 넣은 줄 수를 돌려준다
   return { generated: inserted, days, tasks };
 }
 
-// 지우기와 넣기를 DB 함수 replace_daily_tasks 한 번(한 트랜잭션, 사용자별 잠금)으로 한다.
-// 성공하면 DB가 넣은 줄 수, 실패하면 Error
+// 지우기와 넣기를 DB 함수(own: replace_daily_tasks, service: replace_daily_tasks_for_user) 한 번
+// (한 트랜잭션, 사용자별 잠금)으로 한다. 성공하면 DB가 넣은 줄 수, 실패하면 Error
 async function replaceTasks(
   sb: SupabaseClient,
+  userId: string,
+  writer: ReplanWriter,
   from: string,
   tasks: PlannedTask[],
 ): Promise<number> {
-  const { data, error } = await sb.rpc("replace_daily_tasks", {
-    p_from: from,
-    p_tasks: tasks,
-  });
+  const { data, error } = writer === "service"
+    ? await sb.rpc("replace_daily_tasks_for_user", {
+      p_user_id: userId,
+      p_from: from,
+      p_tasks: tasks,
+    })
+    : await sb.rpc("replace_daily_tasks", { p_from: from, p_tasks: tasks });
   if (error) throw new Error(error.message);
   return typeof data === "number" ? data : tasks.length;
 }
