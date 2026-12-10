@@ -689,6 +689,62 @@ Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 끝냈�
   assertStringIncludes(r.text, "2회독을 12월 31일까지");
 });
 
+Deno.test("planTargetReply: 이미 있던 목표일을 바꾸면 무엇에서 바꾸는지 밝힌다", () => {
+  const book = makeBook({
+    current_unit: 25,
+    target_rounds: 3,
+    round_targets: ["2027-01-31"],
+  });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", round: 1, date: "2027-02-28" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertStringIncludes(r.text, "1회독 목표일을 1월 31일에서 2월 28일로 미뤄요");
+  // 저장 뒤 채팅에 남는 문구에도 적는다
+  assertStringIncludes(
+    targetSavedText(book, 1, "2027-02-28", null, null),
+    "1회독 목표일을 1월 31일에서 2월 28일로 미뤘어요",
+  );
+});
+
+Deno.test("planTargetReply: 목표일을 당기면 당긴다고 말한다", () => {
+  const book = makeBook({
+    current_unit: 25,
+    target_rounds: 3,
+    round_targets: ["2027-02-28"],
+  });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", round: 1, date: "2027-01-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertStringIncludes(r.text, "1회독 목표일을 2월 28일에서 1월 31일로 당겨요");
+});
+
+Deno.test("planTargetReply: 목표일이 없던 회독이면 바꾼다는 말을 넣지 않는다", () => {
+  const book = makeBook({ target_rounds: 3 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", round: 1, date: "2027-02-28" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.text.includes("에서"), false);
+  assertStringIncludes(
+    targetSavedText(book, 1, "2027-02-28", null, null),
+    "1회독 목표일을 2월 28일로 정했어요",
+  );
+});
+
 Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 쓰면 진도로 그 이유를 밝힌다", () => {
   const book = makeBook({ current_round: 2, current_unit: 7, target_rounds: 3 });
   const r = planTargetReply(

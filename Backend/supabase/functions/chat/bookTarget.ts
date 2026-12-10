@@ -312,6 +312,17 @@ export function targetAskText(
   }
 }
 
+// 그 회독에 이미 목표일이 있으면 무엇을 어떻게 바꾸는지 밝힐 거리. 조용히 덮어쓰지 않는다
+export function roundTargetChange(
+  book: TargetBook,
+  round: number,
+  date: string,
+): { from: string; later: boolean } | null {
+  const before = book.round_targets[round - 1] ?? null;
+  if (before === null || before === date) return null;
+  return { from: before, later: date > before };
+}
+
 export function targetConfirmText(
   book: TargetBook,
   round: number,
@@ -323,6 +334,12 @@ export function targetConfirmText(
   let text = `이렇게 정할까요?\n「${book.title}」 ${round}회독을 ${
     monthDayLabel(date)
   }까지 끝내고, 내일부터 하루 ${withUnit(book.unit, amount)}씩 해요.`;
+  const change = roundTargetChange(book, round, date);
+  if (change !== null) {
+    text += `\n${round}회독 목표일을 ${monthDayLabel(change.from)}에서 ${
+      monthDayLabel(date)
+    }로 ${change.later ? "미뤄요" : "당겨요"}.`;
+  }
   if (raiseRounds !== null) {
     text += `\n목표 회독을 ${raiseRounds}회독으로 올려요.`;
   }
@@ -345,9 +362,13 @@ export function targetSavedText(
   tomorrow: { start_unit: number; end_unit: number } | null,
   skipped: "no_exam" | "exam_passed" | "failed" | null,
 ): string {
-  const first = `「${book.title}」 ${round}회독 목표일을 ${
-    monthDayLabel(date)
-  }로 정했어요.`;
+  // 이미 있던 목표일을 바꾼 경우, 채팅에 남는 문구에도 무엇에서 바꿨는지 적는다
+  const change = roundTargetChange(book, round, date);
+  const first = change === null
+    ? `「${book.title}」 ${round}회독 목표일을 ${monthDayLabel(date)}로 정했어요.`
+    : `「${book.title}」 ${round}회독 목표일을 ${
+      monthDayLabel(change.from)
+    }에서 ${monthDayLabel(date)}로 ${change.later ? "미뤘어요" : "당겼어요"}.`;
   switch (skipped) {
     case null: {
       const base = "시험 전날까지 분량을 다시 나눴어요.";
