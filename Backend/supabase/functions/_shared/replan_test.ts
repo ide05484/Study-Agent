@@ -464,6 +464,76 @@ Deno.test("replan: 이어진 오늘 줄이 목표 회독의 끝이면 보존 줄
   ]);
 });
 
+Deno.test("replan: 오늘 줄이 회독 경계를 걸쳐 둘로 쪼개져 있어도 이어 붙여 보존한다", async () => {
+  // 96–100(1회독 끝) + 2회독 1–3. 진도는 95이고 목표는 2회독
+  const { sb, rpcs } = withToday(
+    [
+      { round: 1, start: 96, end: 100, status: "pending" },
+      { round: 2, start: 1, end: 3, status: "pending" },
+    ],
+    { current_unit: 95, target_rounds: 2 },
+  );
+
+  await replan(sb, "user-a", { fromTomorrowBookIds: ["book-1"] });
+
+  const tasks = plannedTasks(rpcs[0]);
+  assertEquals(
+    tasks.filter((task) => task.task_date === today()),
+    [
+      {
+        book_id: "book-1",
+        task_date: today(),
+        round: 1,
+        start_unit: 96,
+        end_unit: 100,
+      },
+      {
+        book_id: "book-1",
+        task_date: today(),
+        round: 2,
+        start_unit: 1,
+        end_unit: 3,
+      },
+    ],
+  );
+  // 내일은 2회독 4번째 단위부터 이어진다
+  const later = tasks.filter((task) => task.task_date > today());
+  assert(later.length >= 1);
+  assertEquals(later[0].task_date, addDays(today(), 1));
+  assertEquals(later[0].round, 2);
+  assertEquals(later[0].start_unit, 4);
+});
+
+Deno.test("replan: 시험일까지 남은 날이 1일이면 내일 분배 없이 보존 줄만 남는다", async () => {
+  // 시험이 내일이라 오늘만 공부한다(시험 당일은 비운다)
+  const { sb, rpcs } = createFake({
+    profile: { exam_date: addDays(today(), 1), timezone: TIMEZONE },
+    books: [fakeBook()],
+    dailyTasks: [
+      {
+        book_id: "book-1",
+        task_date: today(),
+        round: 1,
+        start_unit: 1,
+        end_unit: 5,
+        status: "pending",
+      },
+    ],
+  });
+
+  await replan(sb, "user-a", { fromTomorrowBookIds: ["book-1"] });
+
+  assertEquals(plannedTasks(rpcs[0]), [
+    {
+      book_id: "book-1",
+      task_date: today(),
+      round: 1,
+      start_unit: 1,
+      end_unit: 5,
+    },
+  ]);
+});
+
 Deno.test("replan: select에 적은 컬럼만 쓴다(오늘 줄 조회는 round를 포함한다)", async () => {
   const { sb, queries } = withToday([{ start: 1, end: 5, status: "pending" }]);
 

@@ -296,6 +296,7 @@ Deno.test("parseBookAddAction: target은 회독과 날짜가 모두 맞을 때�
     ]
   ) {
     const parsed = parseBookAddAction({ ...base, target: bad });
+    assertEquals(parsed?.kind, "book_add");
     assertEquals(parsed !== null && "target" in parsed, false);
   }
 });
@@ -315,6 +316,7 @@ Deno.test("parseBookAddAction: target이 없어도 읽힌다(기존 저장분과
     step: "confirm",
     draft: complete,
   });
+  assertEquals(parsed?.kind, "book_add");
   assertEquals(parsed !== null && "target" in parsed, false);
   assertEquals(parsed?.draft, complete);
 });
@@ -326,6 +328,7 @@ Deno.test("parseBookAddAction: target의 틀린 날짜는 null이라 칸을 두�
     draft: complete,
     target: { round: null, date: "2026-13-01" },
   });
+  assertEquals(parsed?.kind, "book_add");
   assertEquals(parsed !== null && "target" in parsed, false);
 });
 
