@@ -1,2 +1,7 @@
 # dependencies
 node_modules/
+
+# Claude Code 개인 설정 (공유 설정은 .claude/settings.json)
+.claude/settings.local.json
+# Subagent 실행 작업 공간 (원장·지시서·리뷰 묶음)
+.superpowers/
