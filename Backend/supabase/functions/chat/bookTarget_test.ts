@@ -108,6 +108,43 @@ Deno.test("matchBook: book_id가 목록에 있으면 그 교재", () => {
   assertEquals(m, { kind: "found", book: b });
 });
 
+Deno.test("matchBook: 같은 이름 교재가 둘이면 book_id만으로 정하지 않고 ambiguous", () => {
+  const a = makeBook({ id: "a", total_units: 60 });
+  const b = makeBook({ id: "b", total_units: 40 });
+  // 총 분량을 말하지 않았거나 어느 교재와도 맞지 않으면 되묻는다
+  assertEquals(
+    matchBook(makeDraft({ book_id: "a", title: "보건행정 기본서" }), [a, b]),
+    { kind: "ambiguous", candidates: [a, b] },
+  );
+  assertEquals(
+    matchBook(makeDraft({ book_id: "a", total_units: 50 }), [a, b]),
+    { kind: "ambiguous", candidates: [a, b] },
+  );
+});
+
+Deno.test("matchBook: 같은 이름 교재가 둘이어도 book_id와 맞는 총 분량이면 found", () => {
+  const a = makeBook({ id: "a", total_units: 60 });
+  const b = makeBook({ id: "b", total_units: 40 });
+  assertEquals(
+    matchBook(makeDraft({ book_id: "a", total_units: 60 }), [a, b]),
+    { kind: "found", book: a },
+  );
+  // 되묻고 나서 다른 교재의 총 분량을 말하면 그 교재로 간다(옛 book_id가 남아 있어도 되풀이해 묻지 않는다)
+  assertEquals(
+    matchBook(makeDraft({ book_id: "a", total_units: 40 }), [a, b]),
+    { kind: "found", book: b },
+  );
+});
+
+Deno.test("matchBook: 같은 이름 교재가 없으면 book_id만으로 found", () => {
+  const a = makeBook({ id: "a", title: "가" });
+  const b = makeBook({ id: "b", title: "나" });
+  assertEquals(matchBook(makeDraft({ book_id: "a" }), [a, b]), {
+    kind: "found",
+    book: a,
+  });
+});
+
 Deno.test("matchBook: 제목이 같은 교재가 둘이면 ambiguous", () => {
   const a = makeBook({ id: "a", total_units: 60 });
   const b = makeBook({ id: "b", total_units: 40 });

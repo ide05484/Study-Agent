@@ -107,7 +107,18 @@ export type BookMatch =
   | { kind: "unknown" }
   | { kind: "no_title" };
 
-// book_id가 목록에 있으면 그 교재, 아니면 제목으로 찾고, 같은 제목이 여럿이면 총 분량으로 가른다
+// 제목이 같은 교재들 중에서 고른다. 하나뿐이면 그 교재, 여럿이면 총 분량으로 가르고 못 가르면 ambiguous
+function pickSameTitle(draft: BookTargetDraft, same: TargetBook[]): BookMatch {
+  if (same.length === 1) return { kind: "found", book: same[0] };
+  const bySize = same.filter((b) => b.total_units === draft.total_units);
+  return bySize.length === 1
+    ? { kind: "found", book: bySize[0] }
+    : { kind: "ambiguous", candidates: same };
+}
+
+// book_id가 목록에 있으면 그 교재, 아니면 제목으로 찾는다. 같은 제목이 여럿이면 어느 길이든 총 분량으로 가른다.
+// book_id만으로 정하지 않는 이유: 같은 이름 교재가 여럿일 때 LLM이 하나를 찍어도 사용자가 총 분량을 말한 적이 없으면
+// 확인 문구에서 어느 교재인지 알아볼 수 없다(되묻는 쪽이 안전하다)
 export function matchBook(
   draft: BookTargetDraft,
   books: TargetBook[],
@@ -115,17 +126,18 @@ export function matchBook(
   const byId = draft.book_id
     ? books.find((b) => b.id === draft.book_id)
     : undefined;
-  if (byId) return { kind: "found", book: byId };
+  if (byId) {
+    const byIdTitle = normalizeTitle(byId.title);
+    return pickSameTitle(
+      draft,
+      books.filter((b) => normalizeTitle(b.title) === byIdTitle),
+    );
+  }
 
   const title = normalizeTitle(draft.title);
   if (title === null) return { kind: "no_title" };
   const same = books.filter((b) => normalizeTitle(b.title) === title);
-  if (same.length === 0) return { kind: "unknown" };
-  if (same.length === 1) return { kind: "found", book: same[0] };
-  const bySize = same.filter((b) => b.total_units === draft.total_units);
-  return bySize.length === 1
-    ? { kind: "found", book: bySize[0] }
-    : { kind: "ambiguous", candidates: same };
+  return same.length === 0 ? { kind: "unknown" } : pickSameTitle(draft, same);
 }
 
 export type RoundPick =
