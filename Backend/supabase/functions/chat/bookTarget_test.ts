@@ -2,6 +2,7 @@ import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
 import {
   type BookTargetDraft,
   checkTargetDate,
+  confirmTarget,
   dailyAmount,
   EMPTY_TARGET_DRAFT,
   isTight,
@@ -780,6 +781,66 @@ Deno.test("planTargetReply: 회독을 정한 뒤 날짜가 범위 밖이어도 �
   assertStringIncludes(r.text, "2회독 목표일로 볼게요");
   assertStringIncludes(r.text, "내일부터");
   assertEquals(r.draft.date, null);
+});
+
+// 확인 칩이 떴을 때 사용자가 본 초안(회독이 박혀 있다)
+const confirmedDraft = makeDraft({
+  book_id: "b1",
+  title: "보건행정 기본서",
+  round: 1,
+  date: "2026-12-31",
+});
+
+Deno.test("confirmTarget: 확인한 회독·날짜와 같으면 저장한다", () => {
+  const book = makeBook();
+  const c = confirmTarget([book], confirmedDraft, TODAY, EXAM);
+  assertEquals(c, {
+    kind: "save",
+    book,
+    round: 1,
+    date: "2026-12-31",
+    raiseRounds: null,
+  });
+});
+
+Deno.test("confirmTarget: 확인한 뒤 그 회독을 끝냈으면 저장하지 않고 바뀐 회독으로 다시 확인한다", () => {
+  // 채팅 밖에서 1회독을 마쳐 "1회독 12/31"이 더는 맞지 않는다
+  const book = makeBook({ current_unit: 60, target_rounds: 2 });
+  const c = confirmTarget([book], confirmedDraft, TODAY, EXAM);
+  assertEquals(c.kind, "again");
+  if (c.kind !== "again" || c.reply.kind !== "confirm") {
+    throw new Error("새 확인을 기대했어요");
+  }
+  assertEquals(c.reply.round, 2);
+  assertEquals(c.reply.draft.round, 2);
+  // 왜 바뀌었는지 안내가 사용자에게 간다
+  assertStringIncludes(
+    c.reply.text,
+    "1회독은 이미 지났으니 2회독 목표일로 볼게요",
+  );
+  assertStringIncludes(c.reply.text, "이렇게 정할까요?");
+});
+
+Deno.test("confirmTarget: 교재가 사라졌거나 날짜가 범위 밖이 되면 그 되묻기로 돌린다", () => {
+  const gone = confirmTarget([], confirmedDraft, TODAY, EXAM);
+  assertEquals(gone.kind, "again");
+  // 제목은 남아 있으니 없는 교재로 보고 교재 추가로 넘긴다
+  if (gone.kind === "again") assertEquals(gone.reply.kind, "to_book_add");
+  // 시험일이 앞당겨져 목표일이 시험 이후가 됐다
+  const late = confirmTarget([makeBook()], confirmedDraft, TODAY, "2026-12-20");
+  assertEquals(late.kind, "again");
+  if (late.kind === "again") assertEquals(late.reply.kind, "ask");
+});
+
+Deno.test("confirmTarget: 회독이 null인 초안은 날짜만 비교해 저장한다", () => {
+  const book = makeBook();
+  const c = confirmTarget(
+    [book],
+    { ...confirmedDraft, round: null },
+    TODAY,
+    EXAM,
+  );
+  assertEquals(c.kind, "save");
 });
 
 Deno.test("nextRoundTargets: 빈 배열에 3회독 목표일을 넣으면 [null, null, date]", () => {

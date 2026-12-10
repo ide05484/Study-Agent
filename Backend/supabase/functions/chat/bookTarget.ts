@@ -488,6 +488,38 @@ export function planTargetReply(
   };
 }
 
+export type ConfirmedTarget =
+  | {
+    kind: "save";
+    book: TargetBook;
+    round: number;
+    date: string;
+    raiseRounds: number | null;
+  }
+  // 저장하지 않고 이 답으로 다시 묻는다(ask·to_book_add, 또는 값이 달라진 새 confirm)
+  | { kind: "again"; reply: TargetReply };
+
+// 확인 칩 "응"을 받았을 때. 교재를 다시 읽은 현재 상태로 같은 판단을 한 번 더 하고,
+// 사용자가 본 확인 시점 초안(draft)의 회독·날짜와 같을 때만 저장한다.
+// 그 사이 회독이 끝나는 등으로 판단이 달라졌다면 사용자가 확인한 값이 아니므로 저장하지 않고 새 확인 문구로 다시 묻는다.
+// 확인 칩의 초안에는 회독이 박혀 있어(planTargetReply의 confirm draft) 보통 null이 아니다.
+// round가 null인 초안은 회독을 확인받은 적이 없으니 회독은 비교하지 않고 날짜만 본다
+export function confirmTarget(
+  books: TargetBook[],
+  draft: BookTargetDraft,
+  today: string,
+  examDate: string | null,
+): ConfirmedTarget {
+  const reply = planTargetReply(books, draft, today, examDate);
+  if (reply.kind !== "confirm") return { kind: "again", reply };
+  const roundChanged = draft.round !== null && reply.round !== draft.round;
+  if (roundChanged || reply.date !== draft.date) {
+    return { kind: "again", reply };
+  }
+  const { book, round, date, raiseRounds } = reply;
+  return { kind: "save", book, round, date, raiseRounds };
+}
+
 // round_targets를 round 칸까지 null로 늘리고 그 칸에 날짜를 넣은 새 배열
 export function nextRoundTargets(
   book: TargetBook,

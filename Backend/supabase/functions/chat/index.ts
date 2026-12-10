@@ -52,6 +52,7 @@ import {
 } from "./bookDraft.ts";
 import {
   type BookTargetAction,
+  confirmTarget,
   EMPTY_TARGET_DRAFT,
   mergeTarget,
   nextRoundTargets,
@@ -811,7 +812,8 @@ async function answerConfirm(p: {
 }
 
 // 목표일 확인 칩이 "응"일 때. 그 사이 교재가 지워지거나 분량이 바뀌었을 수 있어 교재를 다시 읽고
-// 같은 판단(planTargetReply)을 한 번 더 한 뒤에 저장한다. 여전히 확인 단계가 아니면 그 말로 되묻는다.
+// 같은 판단을 한 번 더 한다(confirmTarget). 여전히 확인 단계가 아니거나 사용자가 본 회독·날짜와 달라졌으면
+// 저장하지 않고 그 말(새 확인 칩 포함)로 되묻는다.
 // 저장하고 나면 그 교재만 내일부터 다시 나눈다. 재분배가 실패해도 목표일은 남기고 화면이 다시 시도하게 알린다
 async function saveTarget(
   sb: SupabaseClient,
@@ -827,21 +829,21 @@ async function saveTarget(
   }
 > {
   const { profile, books } = await loadProfileAndBooks(sb);
-  const reply = planTargetReply(books, draft, today, profile.exam_date);
-  if (reply.kind !== "confirm") {
+  const confirmed = confirmTarget(books, draft, today, profile.exam_date);
+  if (confirmed.kind === "again") {
     return {
-      text: reply.text,
-      action: targetReplyAction(reply),
+      text: confirmed.reply.text,
+      action: targetReplyAction(confirmed.reply),
       planChanged: false,
       replanFailed: false,
     };
   }
-  const { book, round, date } = reply;
+  const { book, round, date } = confirmed;
   await saveRoundTarget(
     sb,
     book.id,
     nextRoundTargets(book, round, date),
-    reply.raiseRounds,
+    confirmed.raiseRounds,
   );
 
   let result: ReplanResult | null = null;
