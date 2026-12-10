@@ -192,7 +192,7 @@ Deno.test("savedText", () => {
       null,
     ),
     first +
-      "\n\n시험 전날까지 분량을 다시 나눴어요. 오늘은 1–2회예요.",
+      "\n\n시험 전날까지 분량을 다시 나눴어요. 오늘은 1–2회차예요.",
   );
   assertEquals(
     savedText(d, { kind: "planned", today: null }, null),
