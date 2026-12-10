@@ -466,6 +466,31 @@ Deno.test("parseAnalysis: book_target 메시지는 교재를 짐작해 entries�
   );
   assertEquals(a.entries, []);
   assertEquals(a.intent, "book_target");
+  // target은 entries와 상관없이 그대로 읽는다
+  assertEquals(a.target?.date, "2026-12-31");
+  assertEquals(a.target?.book_id, null);
+});
+
+Deno.test("parseAnalysis: book_target 메시지에서도 book_id가 명시된 분량 보고는 남긴다", () => {
+  const a = parseAnalysis(
+    raw({
+      intent: "book_target",
+      entries: [
+        entry({ book_id: "b-admin", start_unit: 15, end_unit: 17 }),
+        // book_id 없는 항목은 같은 메시지에 있어도 버린다
+        entry({ end_unit: 60 }),
+      ],
+      target: targetRaw({}),
+    }),
+    books,
+  );
+  assertEquals(a.entries.length, 1);
+  assertEquals(a.entries[0].book_id, "b-admin");
+  assertEquals(a.entries[0].start_unit, 15);
+  assertEquals(a.entries[0].end_unit, 17);
+  assertEquals(a.intent, "book_target");
+  assertEquals(a.target?.book_id, "b-admin");
+  assertEquals(a.target?.date, "2026-12-31");
 });
 
 Deno.test("parseAnalysis: 모르는 intent는 question", () => {

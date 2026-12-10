@@ -312,11 +312,15 @@ export function parseAnalysis(raw: unknown, books: BookRef[]): Analysis {
 
   // 교재 추가 메시지의 숫자는 새 교재의 양일 수 있어, 기존 교재 하나로 짐작하지 않는다
   const inferBook = intent !== "book_add" && intent !== "book_target";
-  // 목표일 메시지에는 진도로 저장할 분량이 없다. "60회"가 진도로 들어가 current_unit이 틀어지지 않게 비운다
-  const entries = Array.isArray(r.entries) && intent !== "book_target"
+  // 목표일 말과 분량 보고가 섞일 수 있다("15~17강 했고 1회독은 12월 31일까지"). book_id가 명시된 분량 보고는 남기고,
+  // book_id 없는 항목은 버린다. 짐작은 하지 않는다: "60회" 같은 총 분량이 진도로 들어가 current_unit이 틀어지면 안 된다.
+  // (parseEntry는 inferBook이 false여도 book_id 없는 항목을 남기므로 book_target에서는 여기서 따로 거른다)
+  const entries = Array.isArray(r.entries)
     ? r.entries
       .map((e) => parseEntry(e, books, inferBook))
-      .filter((e): e is StudyEntry => e !== null)
+      .filter((e): e is StudyEntry =>
+        e !== null && (intent !== "book_target" || e.book_id !== null)
+      )
     : [];
 
   const parsedTime = parseStudyTime(r.study_time);
