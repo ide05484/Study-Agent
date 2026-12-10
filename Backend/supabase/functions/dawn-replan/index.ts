@@ -50,7 +50,7 @@ export default {
       new Date(),
       {
         replanUser: async (id) => {
-          await replan(admin, id, "service");
+          await replan(admin, id, { writer: "service" });
         },
         markDone: async (id, studyDay) => {
           const { error: markError } = await admin

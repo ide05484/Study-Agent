@@ -14,7 +14,7 @@ Deno.test("범위 표기", () =>
       rangeLabel("chapter", 3, 3),
       rangeLabel("session", 12, 14),
     ],
-    ["Day 3–4", "3챕터", "12–14회"],
+    ["Day 3–4", "3챕터", "12–14회차"],
   ));
 Deno.test("진도 표기", () =>
   assertEquals(
@@ -42,7 +42,7 @@ Deno.test("분량 표기는 2회독 이상이면 회독을 붙인다", () =>
       taskRangeLabel(1, 1, "day", 3, 4),
       taskRangeLabel(2, 2, "session", 12, 14),
     ],
-    ["Day 3–4", "2회독 12–14회"],
+    ["Day 3–4", "2회독 12–14회차"],
   ));
 Deno.test("분 표기", () =>
   assertEquals(

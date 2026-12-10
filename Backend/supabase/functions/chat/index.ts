@@ -4,7 +4,8 @@
 // 잘 맞은 방법은 study_tips로 저장하고 코치 말투로 답한다.
 // 질문 답변에는 필요한 공부법(study_methods)과 잘 맞은 방법을 넣는다.
 // 사용법·순공시간만·하루 상한은 답변 호출 없이 정해진 문구로 답한다. 학습 기록으로는 계획을 다시 나누지 않는다.
-// 교재 추가는 정해진 문구로 되묻고 확인 칩(응/아니)을 받은 뒤에만 books에 저장하며, 저장하면 바로 계획을 다시 나눈다(_shared/replan.ts).
+// 교재 추가는 정해진 문구로 되묻고 확인 칩(응/아니)을 받은 뒤에만 books에 저장하며(목표일을 함께 말했으면 그 회독 목표일도 함께), 저장하면 바로 계획을 다시 나눈다(_shared/replan.ts).
+// 교재 하나의 목표 완독일도 같은 식으로 되묻고 확인 칩을 받은 뒤에만 books.round_targets에 저장하고, 그 교재만 내일부터 다시 나눈다(bookTarget.ts).
 // 공부를 마치려는 말에는 답 끝에 마무리 질문과 칩을 붙이고, 그 칩은 정해진 문구로 답한다(wrapUp.ts).
 // 답을 기다리는 동안 연달아 보낸 글은 처리 안 한 메시지로 묶어 한 번에 분석하고, 더 새 글이 온 요청은 저장·답변 없이 끝낸다(superseded).
 // 응답 형식은 Frontend/src/interfaces/chat.ts의 `ChatRequest`/`ChatResponse`를 따른다.
@@ -18,7 +19,7 @@ import {
   STUDY_TIME_ASK,
   USAGE_GUIDE,
 } from "../_shared/coach.ts";
-import { studyDayKey, studyTimeDate } from "../_shared/date.ts";
+import { addDays, studyDayKey, studyTimeDate } from "../_shared/date.ts";
 import { replan, type ReplanResult } from "../_shared/replan.ts";
 import {
   type ChatAction,
@@ -32,21 +33,34 @@ import type {
   StudyTimeReport,
   StudyTip,
 } from "./analysis.ts";
-import { type AskedAbout, bundleInput } from "./analysisPrompt.ts";
 import {
-  askText,
+  type AskedAbout,
+  bundleInput,
+  type PendingDraft,
+} from "./analysisPrompt.ts";
+import {
   type BookAddAction,
+  bookAddEdit,
+  bookAddReply,
   completeDraft,
   confirmAnswer,
-  confirmText,
-  EDIT_TEXT,
   EMPTY_DRAFT,
-  isDuplicateTitle,
-  mergeDraft,
-  missingFields,
+  roundTargetsFor,
   savedText,
   type SaveOutcome,
+  targetRoundsFor,
 } from "./bookDraft.ts";
+import {
+  type BookTargetAction,
+  confirmTarget,
+  EMPTY_TARGET_DRAFT,
+  mergeTarget,
+  nextRoundTargets,
+  planTargetReply,
+  TARGET_EDIT_TEXT,
+  type TargetReply,
+  targetSavedText,
+} from "./bookTarget.ts";
 import type { CoachContext } from "./context.ts";
 import {
   type ChatMessageRow,
@@ -67,6 +81,7 @@ import {
   loadTodayTasks,
   loadUnhandledUserMessages,
   recordStudyLogs,
+  saveRoundTarget,
   saveStudyTime,
   setMessageSubject,
 } from "./db.ts";
@@ -281,6 +296,14 @@ async function handleMessage(
   const held: BookAddAction | null = coachAction?.kind === "book_add"
     ? coachAction
     : null;
+  const heldTarget: BookTargetAction | null =
+    coachAction?.kind === "book_target" ? coachAction : null;
+  // 마지막 코치 메시지가 받아 둔 초안은 교재 추가나 목표일 중 하나뿐이다
+  const pendingDraft: PendingDraft = held
+    ? { book: held.draft }
+    : heldTarget
+    ? { target: heldTarget.draft }
+    : null;
   const asked: AskedAbout = coachAction?.kind === "study_time_ask"
     ? "study_time"
     : coachAction?.kind === "time_available_ask"
@@ -293,7 +316,7 @@ async function handleMessage(
     day,
     timezone,
     books,
-    held,
+    pending: pendingDraft,
     asked,
     timer,
   });
@@ -353,7 +376,7 @@ async function handleMessage(
     examDate: profile.exam_date,
     books,
     bundleIds: bundle.map((m) => m.id),
-    pending: held,
+    pending: held ?? heldTarget,
     asked,
     timer,
   });
@@ -526,8 +549,8 @@ async function analyzeBundle(p: {
   day: string;
   timezone: string;
   books: BookRef[];
-  // 마지막 코치 메시지에 받아 둔 교재 초안과 직전 질문
-  held: BookAddAction | null;
+  // 마지막 코치 메시지에 받아 둔 교재·목표일 초안과 직전 질문
+  pending: PendingDraft;
   asked: AskedAbout;
   timer: Timer;
 }): Promise<BundleOutcome> {
@@ -569,7 +592,7 @@ async function analyzeBundle(p: {
       bundle.map((m) => m.content),
       p.books,
       day,
-      p.held?.draft ?? null,
+      p.pending,
       p.asked,
     );
     timer.mark("analyze");
@@ -721,10 +744,15 @@ async function answerConfirm(p: {
     }
   } else if (fresh && pending?.kind === "book_add" && complete) {
     if (p.answer === "no") {
-      text = EDIT_TEXT;
-      action = { kind: "book_add", step: "edit", draft: pending.draft };
+      ({ text, action } = bookAddEdit(pending));
     } else {
-      const book = await insertBook(sb, userId, complete);
+      const target = pending.target ?? null;
+      // 저장한 값과 사용자에게 알리는 문구가 같은 회독을 쓰도록 한 번만 올린다
+      const saved = {
+        ...complete,
+        target_rounds: targetRoundsFor(complete, target),
+      };
+      const book = await insertBook(sb, userId, saved, roundTargetsFor(target));
       // 교재는 남기고 재분배 실패는 화면이 다시 시도하게 알린다
       let result: ReplanResult | null = null;
       try {
@@ -754,7 +782,16 @@ async function answerConfirm(p: {
         };
         planChanged = true;
       }
-      text = savedText(complete, outcome);
+      text = savedText(saved, outcome, target);
+    }
+  } else if (fresh && pending?.kind === "book_target") {
+    if (p.answer === "no") {
+      text = TARGET_EDIT_TEXT;
+      action = { kind: "book_target", step: "edit", draft: pending.draft };
+    } else {
+      const saved = await saveTarget(sb, userId, p.today, pending.draft);
+      timer.mark("save");
+      ({ text, action, planChanged, replanFailed } = saved);
     }
   }
   text ??= await expiredText(sb, pending, p.chipId);
@@ -772,6 +809,105 @@ async function answerConfirm(p: {
   return Response.json(
     chatResult([user, assistant], { planChanged, replanFailed }),
   );
+}
+
+// 목표일 확인 칩이 "응"일 때. 그 사이 교재가 지워지거나 분량이 바뀌었을 수 있어 교재를 다시 읽고
+// 같은 판단을 한 번 더 한다(confirmTarget). 여전히 확인 단계가 아니거나 사용자가 본 회독·날짜와 달라졌으면
+// 저장하지 않고 그 말(새 확인 칩 포함)로 되묻는다.
+// 저장하고 나면 그 교재는 내일부터 다시 나눈다(다른 교재는 평소 재분배와 같다).
+// 재분배가 실패해도 목표일은 남긴다. 교재 추가와 달리 replanFailed는 알리지 않는다:
+// 화면의 자동 재시도(regeneratePlan)는 전체를 오늘부터 다시 나눠 오늘 분량이 바뀌므로 목표일 경로는 쓰지 않는다.
+// 사용자가 목표일을 다시 말하면 그때 다시 나눈다
+async function saveTarget(
+  sb: SupabaseClient,
+  userId: string,
+  today: string,
+  draft: BookTargetAction["draft"],
+): Promise<
+  {
+    text: string;
+    action: ChatAction | null;
+    planChanged: boolean;
+    replanFailed: boolean;
+  }
+> {
+  const { profile, books } = await loadProfileAndBooks(sb);
+  const confirmed = confirmTarget(books, draft, today, profile.exam_date);
+  if (confirmed.kind === "again") {
+    return {
+      text: confirmed.reply.text,
+      action: targetReplyAction(confirmed.reply),
+      planChanged: false,
+      replanFailed: false,
+    };
+  }
+  const { book, round, date } = confirmed;
+  await saveRoundTarget(
+    sb,
+    book.id,
+    nextRoundTargets(book, round, date),
+    confirmed.raiseRounds,
+  );
+
+  let result: ReplanResult | null = null;
+  try {
+    result = await replan(sb, userId, { fromTomorrowBookIds: [book.id] });
+  } catch (e) {
+    console.error(JSON.stringify({ call: "replan", error: String(e) }));
+  }
+  if (!result) {
+    return {
+      text: targetSavedText(book, round, date, null, "failed"),
+      action: null,
+      planChanged: false,
+      replanFailed: false,
+    };
+  }
+  if (result.skipped) {
+    const skipped = result.skipped === "exam_passed"
+      ? "exam_passed"
+      : "no_exam";
+    return {
+      text: targetSavedText(book, round, date, null, skipped),
+      action: null,
+      planChanged: true,
+      replanFailed: false,
+    };
+  }
+  const tomorrow = addDays(today, 1);
+  const line = result.tasks.find((t) =>
+    t.book_id === book.id && t.task_date === tomorrow
+  );
+  return {
+    text: targetSavedText(
+      book,
+      round,
+      date,
+      line ? { start_unit: line.start_unit, end_unit: line.end_unit } : null,
+      null,
+    ),
+    action: null,
+    planChanged: true,
+    replanFailed: false,
+  };
+}
+
+// 목표일 되묻기·확인을 코치 메시지에 붙일 action으로 바꾼다.
+// 목록에 없는 교재는 교재 추가 되묻기로 넘기고 말한 회독·목표일을 들고 간다(회독을 말하지 않았으면 1회독)
+function targetReplyAction(reply: TargetReply): ChatAction {
+  switch (reply.kind) {
+    case "ask":
+      return { kind: "book_target", step: "ask", draft: reply.draft };
+    case "confirm":
+      return { kind: "book_target", step: "confirm", draft: reply.draft };
+    case "to_book_add":
+      return {
+        kind: "book_add",
+        step: "ask",
+        draft: EMPTY_DRAFT,
+        target: reply.target,
+      };
+  }
 }
 
 // 끝난 확인 문구. 칩이 도착 때 유효했으면(pending) 그 종류로 고르고,
@@ -807,7 +943,7 @@ async function buildReply(p: {
   books: BookRef[];
   // 이번에 답하는 묶음의 메시지 id. 대화 이력에서 뺀다(content에 이미 들어 있다)
   bundleIds: string[];
-  pending: BookAddAction | null;
+  pending: BookAddAction | BookTargetAction | null;
   // 직전 코치 메시지가 물은 것
   asked: AskedAbout;
   timer: Timer;
@@ -833,22 +969,24 @@ async function buildReply(p: {
   }
   if (intent === "usage") return fixed(USAGE_GUIDE);
   if (intent === "book_add") {
+    // 받아 둔 초안에 이번 말을 합치고, 빠진 게 있으면 묻고 다 있으면 확인 칩을 띄운다.
+    // 받아 둔 목표일(target)은 bookAddReply가 이어 간다
+    const { text, action } = bookAddReply(
+      p.pending?.kind === "book_add" ? p.pending : null,
+      p.analysis.book,
+      p.books,
+    );
+    return fixed(text, action);
+  }
+  if (intent === "book_target") {
+    // target은 이 의도일 때만 읽는다(다른 의도로 잡힌 말에 섞여 있어도 저장하지 않는다).
     // 받아 둔 초안에 이번 말을 합치고, 빠진 게 있으면 묻고 다 있으면 확인 칩을 띄운다
-    const draft = mergeDraft(p.pending?.draft ?? EMPTY_DRAFT, p.analysis.book);
-    const missing = missingFields(draft);
-    const complete = missing.length === 0 ? completeDraft(draft) : null;
-    if (!complete) {
-      return fixed(askText(draft, missing), {
-        kind: "book_add",
-        step: "ask",
-        draft,
-      });
-    }
-    return fixed(confirmText(complete, isDuplicateTitle(complete, p.books)), {
-      kind: "book_add",
-      step: "confirm",
-      draft,
-    });
+    const draft = mergeTarget(
+      p.pending?.kind === "book_target" ? p.pending.draft : EMPTY_TARGET_DRAFT,
+      p.analysis.target,
+    );
+    const reply = planTargetReply(p.books, draft, p.today, p.examDate);
+    return fixed(reply.text, targetReplyAction(reply));
   }
   // 순공시간과 함께 보낸 학습 기록은 학습 기록 답변으로
   const replyIntent = hasLogs && intent === "study_time" ? "study_log" : intent;

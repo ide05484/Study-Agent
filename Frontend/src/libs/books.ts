@@ -24,9 +24,15 @@ export function withUnit(unit: BookUnit, value: string | number): string {
   return unit === 'chapter' ? `${value}챕터` : `${value}회`
 }
 
-// Day 3–4, 3–4챕터, 12–14회
+// 몇 번째인지(위치)에 단위를 붙인다. 개수("하루 1회")와 헷갈리지 않게 회차는 "회"가 아니라 "회차"로 적는다
+function withPositionUnit(unit: BookUnit, value: string): string {
+  if (unit === 'day') return `Day ${value}`
+  return unit === 'chapter' ? `${value}챕터` : `${value}회차`
+}
+
+// Day 3–4, 3–4챕터, 12–14회차
 export function rangeLabel(unit: BookUnit, start: number, end: number): string {
-  return withUnit(unit, start === end ? `${start}` : `${start}–${end}`)
+  return withPositionUnit(unit, start === end ? `${start}` : `${start}–${end}`)
 }
 
 // 분량 한 줄의 범위. 목표가 2회독 이상인 교재만 몇 회독째인지 앞에 붙인다

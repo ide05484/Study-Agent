@@ -11,6 +11,8 @@ const book: BookRef = {
   current_round: 1,
   current_unit: 15,
   target_rounds: 2,
+  round_targets: [],
+  daily_amount: null,
 };
 
 const entry = (over: Partial<StudyEntry>): StudyEntry => ({

@@ -2,6 +2,7 @@ import { assertEquals } from "jsr:@std/assert";
 import type { Intent } from "./analysis.ts";
 import type { AskedAbout } from "./analysisPrompt.ts";
 import { CHOICE_EXPIRED_TEXT } from "./bookDraft.ts";
+import { TARGET_EXPIRED_TEXT } from "./bookTarget.ts";
 import {
   appendWrapUp,
   expiredConfirmText,
@@ -14,11 +15,15 @@ Deno.test("끝난 마무리 확인 문구", () => {
   assertEquals(WRAP_UP_EXPIRED_TEXT, "이 확인은 끝났어요.");
 });
 
-Deno.test("expiredConfirmText는 교재 칩만 교재 문구, 나머지는 공통 문구", () => {
+Deno.test("expiredConfirmText는 교재 칩은 교재 문구, 마무리 등은 공통 문구", () => {
   assertEquals(expiredConfirmText("book_add"), CHOICE_EXPIRED_TEXT);
   assertEquals(expiredConfirmText("wrap_up"), WRAP_UP_EXPIRED_TEXT);
   assertEquals(expiredConfirmText("study_time_ask"), WRAP_UP_EXPIRED_TEXT);
   assertEquals(expiredConfirmText(null), WRAP_UP_EXPIRED_TEXT);
+});
+
+Deno.test("expiredConfirmText: book_target은 목표일 문구", () => {
+  assertEquals(expiredConfirmText("book_target"), TARGET_EXPIRED_TEXT);
 });
 
 Deno.test("isWrapUpNeeded 진리표", () => {
@@ -31,6 +36,7 @@ Deno.test("isWrapUpNeeded 진리표", () => {
   assertEquals(ask(false, "study_log"), false);
   assertEquals(ask(true, "book_add"), false);
   assertEquals(ask(true, "usage"), false);
+  assertEquals(ask(true, "book_target"), false);
   assertEquals(ask(true, "study_log", true), false);
   for (
     const i of ["study_log", "question", "study_time", "schedule"] as const

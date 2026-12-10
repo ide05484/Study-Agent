@@ -80,8 +80,16 @@ export function studyTimeDate(
   return day === "yesterday" ? addDays(today, -1) : today;
 }
 
+const TARGET_DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+// YYYY-MM-DD 모양이면서 실제로 있는 날짜만 받는다(2026-02-30은 null)
+export function toTargetDate(v: unknown): string | null {
+  if (typeof v !== "string" || !TARGET_DATE_PATTERN.test(v)) return null;
+  return addDays(v, 0) === v ? v : null;
+}
+
 // "2026-11-13" → "11월 13일"
-function monthDayLabel(date: string): string {
+export function monthDayLabel(date: string): string {
   const [, month, day] = date.split("-").map(Number);
   return `${month}월 ${day}일`;
 }

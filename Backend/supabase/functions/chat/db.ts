@@ -77,7 +77,7 @@ interface MockExamRow {
 }
 
 const BOOK_COLUMNS =
-  "id, subject, title, unit, total_units, current_round, current_unit, target_rounds";
+  "id, subject, title, unit, total_units, current_round, current_unit, target_rounds, round_targets, daily_amount";
 const MESSAGE_COLUMNS = "id, role, content, subject, created_at, action";
 
 function fail(error: { message: string } | null): void {
@@ -301,11 +301,13 @@ export async function setMessageSubject(
   fail(error);
 }
 
-// 채팅으로 추가하는 교재. 나머지는 처음부터 시작하는 기본값이다
+// 채팅으로 추가하는 교재. 나머지는 처음부터 시작하는 기본값이다.
+// roundTargets의 길이는 d.target_rounds 이하여야 한다(books의 check 제약)
 export async function insertBook(
   sb: Client,
   userId: string,
   d: CompleteDraft,
+  roundTargets: (string | null)[],
 ): Promise<{ id: string }> {
   const { data, error } = await sb
     .from("books")
@@ -319,12 +321,30 @@ export async function insertBook(
       current_round: 1,
       current_unit: 0,
       daily_amount: null,
-      round_targets: [],
+      round_targets: roundTargets,
     })
     .select("id")
     .single();
   fail(error);
   return data as { id: string };
+}
+
+// 교재의 회독별 목표일을 바꾼다. targetRounds가 있으면 목표 회독 수도 함께 올린다
+// (round_targets 길이는 target_rounds 이하여야 하는 check 제약 때문에 같은 update에서 올린다)
+export async function saveRoundTarget(
+  sb: Client,
+  bookId: string,
+  roundTargets: (string | null)[],
+  targetRounds: number | null,
+): Promise<void> {
+  const { error } = await sb
+    .from("books")
+    .update({
+      round_targets: roundTargets,
+      ...(targetRounds !== null ? { target_rounds: targetRounds } : {}),
+    })
+    .eq("id", bookId);
+  fail(error);
 }
 
 // 학습 기록을 그날 날짜로 남기고, 진도를 앞으로 옮길 보고는 report_progress로 반영한다.

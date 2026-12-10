@@ -98,3 +98,79 @@ Deno.test("studyTimeAskAction: 묻는·고치는 단계 초안은 그대로", ()
     );
   }
 });
+
+const targetDraft = {
+  book_id: "b1",
+  title: "보건행정 기본서",
+  total_units: 60,
+  round: 1,
+  date: "2026-12-31",
+} as const;
+
+Deno.test("parseAction: book_target action을 읽는다", () => {
+  for (const step of ["ask", "confirm", "edit"] as const) {
+    const action = { kind: "book_target", step, draft: targetDraft } as const;
+    assertEquals(parseAction(action), action);
+  }
+});
+
+Deno.test("parseAction: 틀린 book_target은 null", () => {
+  assertEquals(
+    parseAction({ kind: "book_target", step: "done", draft: targetDraft }),
+    null,
+  );
+  assertEquals(parseAction({ kind: "book_target", draft: targetDraft }), null);
+});
+
+Deno.test("parseAction: book_target의 틀린 항목만 null", () => {
+  const parsed = parseAction({
+    kind: "book_target",
+    step: "ask",
+    draft: { ...targetDraft, date: "2026-02-30", round: 99 },
+  });
+  assertEquals(
+    parsed?.kind === "book_target" ? parsed.draft : null,
+    { ...targetDraft, date: null, round: null },
+  );
+});
+
+Deno.test("isConfirmAction: book_target confirm만 true", () => {
+  const target = (step: "ask" | "confirm" | "edit"): ChatAction => ({
+    kind: "book_target",
+    step,
+    draft: targetDraft,
+  });
+  assertEquals(isConfirmAction(target("confirm")), true);
+  assertEquals(isConfirmAction(target("ask")), false);
+  assertEquals(isConfirmAction(target("edit")), false);
+});
+
+Deno.test("studyTimeAskAction: 받아 둔 목표일 초안도 confirm이면 edit으로 돌린다", () => {
+  const held = {
+    kind: "book_target",
+    step: "confirm",
+    draft: targetDraft,
+  } as const;
+  assertEquals(studyTimeAskAction(held), { ...held, step: "edit" });
+  const asking = { ...held, step: "ask" } as const;
+  assertEquals(studyTimeAskAction(asking), asking);
+});
+
+Deno.test("parseAction: book_add의 target을 검증한다", () => {
+  const base = { kind: "book_add", step: "confirm", draft } as const;
+  const target = { round: 2, date: "2026-12-31" };
+  assertEquals(parseAction({ ...base, target }), { ...base, target });
+  // 한 칸이라도 틀리면 target은 없는 것으로 본다
+  for (
+    const bad of [
+      { round: 0, date: "2026-12-31" },
+      { round: 2, date: "2026-02-30" },
+      { round: 2 },
+      { date: "2026-12-31" },
+      "x",
+      null,
+    ]
+  ) {
+    assertEquals(parseAction({ ...base, target: bad }), base);
+  }
+});

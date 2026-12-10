@@ -1,5 +1,8 @@
 import { assertEquals, assertStringIncludes } from "jsr:@std/assert";
+import type { BookRef } from "./analysis.ts";
 import { analysisInstructions, bundleInput } from "./analysisPrompt.ts";
+import type { BookTargetDraft } from "./bookTarget.ts";
+import { EMPTY_DRAFT } from "./bookDraft.ts";
 
 Deno.test("bundleInput: 하나면 그대로, 둘 이상이면 번호를 붙인다", () => {
   assertEquals(bundleInput(["a"]), "a");
@@ -55,4 +58,118 @@ Deno.test("analysisInstructions: wrap_up 설명이 들어간다", () => {
     analysisInstructions([], args[0], null, null, false),
     "wrap_up",
   );
+});
+
+const targetDraft: BookTargetDraft = {
+  book_id: "b1",
+  title: "보건행정 기본서",
+  total_units: 60,
+  round: null,
+  date: null,
+};
+
+Deno.test("analysisInstructions: book_target 의도와 target 항목, entries 금지를 알린다", () => {
+  const t = analysisInstructions([], args[0], null, null, false);
+  assertStringIncludes(t, "book_target:");
+  assertStringIncludes(t, "target:");
+  assertStringIncludes(t, "YYYY-MM-DD");
+  assertStringIncludes(
+    t,
+    "목표일 메시지에서 말한 총 분량·회독은 entries에 넣지 않는다",
+  );
+  assertStringIncludes(t, "교재 없이 일정 전반을 말하면 schedule");
+});
+
+Deno.test("analysisInstructions: 받아 둔 목표일 초안을 알린다", () => {
+  const t = analysisInstructions(
+    [],
+    args[0],
+    { target: targetDraft },
+    null,
+    false,
+  );
+  assertStringIncludes(t, "받아 두는 목표일(아직 저장 전)");
+  assertStringIncludes(t, "교재 보건행정 기본서");
+  assertStringIncludes(t, "총량 60");
+  assertStringIncludes(t, "회독 없음");
+  assertStringIncludes(t, "날짜 없음");
+  assertStringIncludes(t, "빠진 항목: 날짜");
+  assertStringIncludes(t, "intent는 book_target");
+  assertEquals(t.includes("받아 두는 교재(아직 저장 전)"), false);
+});
+
+Deno.test("analysisInstructions: 초안이 다 차 있으면 빠진 항목은 없음", () => {
+  const t = analysisInstructions(
+    [],
+    args[0],
+    { target: { ...targetDraft, round: 1, date: "2026-12-31" } },
+    null,
+    false,
+  );
+  assertStringIncludes(t, "회독 1");
+  assertStringIncludes(t, "날짜 2026-12-31");
+  assertStringIncludes(t, "빠진 항목: 없음");
+});
+
+Deno.test("analysisInstructions: 교재 초안은 교재 블록만, 초안이 없으면 둘 다 없다", () => {
+  const book = analysisInstructions(
+    [],
+    args[0],
+    { book: EMPTY_DRAFT },
+    null,
+    false,
+  );
+  assertStringIncludes(book, "받아 두는 교재(아직 저장 전)");
+  assertEquals(book.includes("받아 두는 목표일(아직 저장 전)"), false);
+  const none = analysisInstructions([], args[0], null, null, false);
+  assertEquals(none.includes("받아 두는 교재(아직 저장 전)"), false);
+  assertEquals(none.includes("받아 두는 목표일(아직 저장 전)"), false);
+});
+
+Deno.test("analysisInstructions: 교재 목록에 총 분량이 보인다", () => {
+  const book: BookRef = {
+    id: "b1",
+    subject: "health_admin",
+    title: "보건행정 기본서",
+    unit: "session",
+    total_units: 60,
+    current_round: 1,
+    current_unit: 15,
+    target_rounds: 2,
+    round_targets: [],
+    daily_amount: null,
+  };
+  const t = analysisInstructions([book], args[0], null, null, false);
+  assertStringIncludes(t, "b1 | 보건행정 | 보건행정 기본서 | 1/2회독 15/60회");
+});
+
+Deno.test("analysisInstructions: 목표일 초안에 book_id만 있으면 교재는 지정됨", () => {
+  const t = analysisInstructions(
+    [],
+    args[0],
+    { target: { ...targetDraft, title: null, total_units: null } },
+    null,
+    false,
+  );
+  assertStringIncludes(t, "교재 지정됨");
+  assertStringIncludes(t, "빠진 항목: 날짜");
+  const none = analysisInstructions(
+    [],
+    args[0],
+    { target: { ...targetDraft, book_id: null, title: null } },
+    null,
+    false,
+  );
+  assertStringIncludes(none, "교재 없음");
+  assertStringIncludes(none, "빠진 항목: 교재, 날짜");
+});
+
+Deno.test("analysisInstructions: book_add와 book_target 경계, title은 목록 제목 그대로", () => {
+  const t = analysisInstructions([], args[0], null, null, false);
+  assertStringIncludes(
+    t,
+    "교재 목록에 없는 새 교재면 book_add, 목록에 있는 교재의 목표 완독일이면 book_target",
+  );
+  assertStringIncludes(t, "목록의 제목 그대로");
+  assertEquals(t.includes("title: 말한 교재 이름. 20자"), false);
 });
