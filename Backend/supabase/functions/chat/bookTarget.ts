@@ -244,6 +244,7 @@ export type AskReason =
   | { kind: "amount"; candidates: TargetBook[] }
   | { kind: "date" }
   | { kind: "round_next"; book: TargetBook; round: number }
+  | { kind: "round_current"; book: TargetBook; round: number }
   | { kind: "round_past"; said: number; suggest: number }
   | { kind: "date_problem"; problem: DateProblem };
 
@@ -294,6 +295,16 @@ export function targetAskText(
       return `「${reason.book.title}」 ${
         reason.round - 1
       }회독은 이미 끝났으니 ${reason.round}회독 목표일로 볼게요.`;
+    // 회독을 말하지 않고 지금 회독을 그대로 쓰는 경우. 왜 그 회독인지 진도로 밝힌다
+    case "round_current": {
+      const { book, round } = reason;
+      const where = book.current_unit === 0
+        ? `${round}회독은 아직 시작하지 않았어요`
+        : `${round}회독은 ${
+          rangeLabel(book.unit, book.current_unit, book.current_unit)
+        }까지 하셨어요`;
+      return `「${book.title}」 ${where}. ${round}회독 목표일로 볼게요.`;
+    }
     case "round_past":
       return `${reason.said}회독은 이미 지났으니 ${reason.suggest}회독 목표일로 볼게요.`;
     case "date_problem":
@@ -436,6 +447,7 @@ export function planTargetReply(
   const raiseRounds = pick.kind === "ok"
     ? pick.raiseRounds
     : raise(book, round);
+  // 회독을 말하지 않았으면 왜 그 회독인지 늘 밝힌다. 1회독만 보는 교재는 회독을 따질 일이 없어 넣지 않는다
   const notice = pick.kind === "confirm_next"
     ? targetAskText(known, { kind: "round_next", book, round })
     : pick.kind === "past"
@@ -444,6 +456,8 @@ export function planTargetReply(
       said: pick.said,
       suggest: pick.suggest,
     })
+    : known.round === null && book.target_rounds >= 2
+    ? targetAskText(known, { kind: "round_current", book, round })
     : null;
   const withNotice = (text: string): string =>
     notice === null ? text : `${notice}\n\n${text}`;

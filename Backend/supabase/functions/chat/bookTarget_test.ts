@@ -689,6 +689,59 @@ Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 끝냈�
   assertStringIncludes(r.text, "2회독을 12월 31일까지");
 });
 
+Deno.test("planTargetReply: 회독을 말하지 않고 지금 회독을 쓰면 진도로 그 이유를 밝힌다", () => {
+  const book = makeBook({ current_round: 2, current_unit: 7, target_rounds: 3 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.round, 2);
+  // 개수("하루 1회")와 헷갈리지 않게 위치는 "회차"로 적는다
+  assertStringIncludes(r.text, "2회독은 7회차까지 하셨어요. 2회독 목표일로 볼게요");
+  assertStringIncludes(r.text, "이렇게 정할까요?");
+});
+
+Deno.test("planTargetReply: 시작하지 않은 회독이면 그렇게 밝힌다", () => {
+  const book = makeBook({ current_round: 2, current_unit: 0, target_rounds: 3 });
+  const r = planTargetReply(
+    [book],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertStringIncludes(r.text, "2회독은 아직 시작하지 않았어요");
+});
+
+Deno.test("planTargetReply: 1회독만 보는 교재는 회독 설명을 붙이지 않는다", () => {
+  const r = planTargetReply(
+    [makeBook({ target_rounds: 1 })],
+    makeDraft({ title: "보건행정 기본서", date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.text.startsWith("이렇게 정할까요?"), true);
+});
+
+Deno.test("planTargetReply: 회독을 말했으면 회독 설명을 붙이지 않는다", () => {
+  const r = planTargetReply(
+    [makeBook({ current_round: 2, current_unit: 7, target_rounds: 3 })],
+    makeDraft({ title: "보건행정 기본서", round: 2, date: "2026-12-31" }),
+    TODAY,
+    EXAM,
+  );
+  assertEquals(r.kind, "confirm");
+  if (r.kind !== "confirm") return;
+  assertEquals(r.text.startsWith("이렇게 정할까요?"), true);
+});
+
 Deno.test("planTargetReply: 지금 회독을 끝냈는데 날짜가 없으면 다음 회독임을 밝히고 날짜를 묻는다", () => {
   const book = makeBook({ current_unit: 60, target_rounds: 2 });
   const r = planTargetReply(
