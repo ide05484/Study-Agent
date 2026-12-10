@@ -814,7 +814,10 @@ async function answerConfirm(p: {
 // 목표일 확인 칩이 "응"일 때. 그 사이 교재가 지워지거나 분량이 바뀌었을 수 있어 교재를 다시 읽고
 // 같은 판단을 한 번 더 한다(confirmTarget). 여전히 확인 단계가 아니거나 사용자가 본 회독·날짜와 달라졌으면
 // 저장하지 않고 그 말(새 확인 칩 포함)로 되묻는다.
-// 저장하고 나면 그 교재만 내일부터 다시 나눈다. 재분배가 실패해도 목표일은 남기고 화면이 다시 시도하게 알린다
+// 저장하고 나면 그 교재는 내일부터 다시 나눈다(다른 교재는 평소 재분배와 같다).
+// 재분배가 실패해도 목표일은 남긴다. 교재 추가와 달리 replanFailed는 알리지 않는다:
+// 화면의 자동 재시도(regeneratePlan)는 전체를 오늘부터 다시 나눠 오늘 분량이 바뀌므로 목표일 경로는 쓰지 않는다.
+// 사용자가 목표일을 다시 말하면 그때 다시 나눈다
 async function saveTarget(
   sb: SupabaseClient,
   userId: string,
@@ -857,7 +860,7 @@ async function saveTarget(
       text: targetSavedText(book, round, date, null, "failed"),
       action: null,
       planChanged: false,
-      replanFailed: true,
+      replanFailed: false,
     };
   }
   if (result.skipped) {
